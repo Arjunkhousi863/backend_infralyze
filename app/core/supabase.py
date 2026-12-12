@@ -1,0 +1,41 @@
+from functools import lru_cache
+
+from supabase import Client, ClientOptions, create_client
+
+from app.core.config import get_settings
+
+
+@lru_cache
+def get_supabase_admin() -> Client:
+    """Service-role Supabase client. Backend-only; bypasses RLS."""
+    settings = get_settings()
+    return create_client(
+        settings.SUPABASE_URL,
+        settings.SUPABASE_SERVICE_ROLE_KEY,
+        options=ClientOptions(auto_refresh_token=False, persist_session=False),
+    )
+
+
+def get_supabase_anon() -> Client:
+    """Fresh anon-key Supabase client for auth operations (no shared session state)."""
+    settings = get_settings()
+    return create_client(
+        settings.SUPABASE_URL,
+        settings.SUPABASE_ANON_KEY,
+        options=ClientOptions(auto_refresh_token=False, persist_session=False),
+    )
+
+
+def get_supabase_user_client(access_token: str) -> Client:
+    """User-scoped Supabase client carrying the user's JWT so RLS policies apply."""
+    settings = get_settings()
+    client = create_client(
+        settings.SUPABASE_URL,
+        settings.SUPABASE_ANON_KEY,
+        options=ClientOptions(
+            auto_refresh_token=False,
+            persist_session=False,
+            headers={"Authorization": f"Bearer {access_token}"},
+        ),
+    )
+    return client

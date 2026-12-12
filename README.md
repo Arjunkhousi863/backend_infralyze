@@ -1,0 +1,167 @@
+# Infralyze Backend API (FastAPI + Supabase)
+
+FastAPI backend for **Infralyze**, built on top of the existing Supabase PostgreSQL database, Supabase Auth, and Supabase Storage.
+
+---
+
+## Key Design Guarantees
+
+1. **Works with existing Supabase users** — All existing email/password users in `auth.users` continue logging in with their exact same credentials.
+2. **Exact same UID creation logic** — Every registration (Email, Google, or Phone OTP) creates the user in Supabase `auth.users`, which generates the UUID (`auth.users.id`) and fires the existing `on_auth_user_created` trigger (`public.handle_new_user()`) to create the matching `public.profiles` row (`id = auth.users.id`, default `role = 'consumer'`).
+3. **One login method per account** — A user registers with one method (`email`, `google`, or `phone`) and must sign in with that same method. Duplicate signups across methods are rejected.
+4. **Last login tracking** — Every successful login is recorded in `public.login_events` (`user_id`, `method`, `user_agent`, `created_at`). Login responses and `GET /api/v1/auth/me` return both Supabase's `last_sign_in_at` and the latest `login_events` entry.
+5. **No destructive database changes** — Uses your existing `auth.users`, `public.profiles`, `public.login_events`, and RLS policies as-is.
+
+---
+
+## 1. Local Setup & Run
+
+### Prerequisites
+- Python **3.11+** (tested on Python 3.12)
+- An existing Supabase project
+
+### Install & Start
+```powershell
+# 1. Create and activate virtual environment (already created if using .venv)
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
+# 2. Install dependencies
+pip install -r requirements.txt
+
+# 3. Copy .env.example to .env and fill in your values
+copy .env.example .env
+
+# 4. Run the FastAPI server
+uvicorn app.main:app --reload --port 8000
+```
+
+Open Swagger UI at: **http://127.0.0.1:8000/docs**
+Health check: **http://127.0.0.1:8000/health**
+
+---
+
+## 2. Required Environment Variables (`.env`)
+
+| Variable | Required For | Where to Get It |
+|---|---|---|
+| `SUPABASE_URL` | All | Supabase Dashboard → **Project Settings → API → Project URL** |
+| `SUPABASE_ANON_KEY` | All | Supabase Dashboard → **Project Settings → API Keys → publishable / anon key** |
+| `SUPABASE_SERVICE_ROLE_KEY` | All (backend only) | Supabase Dashboard → **Project Settings → API Keys → secret / service_role key** |
+| `SUPABASE_JWT_SECRET` | JWT verification (legacy HS256) | Supabase Dashboard → **Project Settings → JWT Keys** (optional if using JWKS) |
+| `DATABASE_URL` | Schema inspection / SQL | Supabase Dashboard → **Project Settings → Database → Session pooler URI** |
+| `SUPABASE_SMS_HOOK_SECRET` | Phone OTP | Supabase Dashboard → **Authentication → Hooks → Send SMS Hook** (`v1,whsec_...`) |
+| `META_WHATSAPP_PHONE_NUMBER_ID` | Phone OTP | Meta Developers → **WhatsApp → API Setup → Phone number ID** |
+| `META_WHATSAPP_WABA_ID` | Phone OTP | Meta Developers → **WhatsApp → API Setup → WhatsApp Business Account ID** |
+| `META_WHATSAPP_ACCESS_TOKEN` | Phone OTP | Meta Business Manager → **System User permanent token** (`whatsapp_business_messaging`) |
+| `META_WHATSAPP_OTP_TEMPLATE_NAME` | Phone OTP | Meta WhatsApp Manager → **Approved Authentication template name** |
+| `META_WHATSAPP_OTP_TEMPLATE_LANG` | Phone OTP | Template language code (default `en_US`) |
+| `FRONTEND_URL` | OAuth & password reset redirects | Your frontend base URL (e.g. `http://localhost:3000`) |
+| `CORS_ORIGINS` | Browser requests | Comma-separated allowed frontend origins |
+
+---
+
+## 3. Supabase & Meta Setup Checklist
+
+### A. Email + Password (Already Active)
+- Works out of the box with your existing 16 users in `auth.users`.
+- Check **Authentication → Providers → Email** to confirm whether "Confirm email" is enabled or disabled depending on your preference.
+
+### B. Google OAuth Setup
+1. In **Google Cloud Console → APIs & Services → Credentials**, create an **OAuth 2.0 Client ID** (Web application).
+2. Add this Authorized Redirect URI in Google Cloud Console:
+   ```text
+   https://<your-project-ref>.supabase.co/auth/v1/callback
+   ```
+3. In **Supabase Dashboard → Authentication → Providers → Google**:
+   - Enable Google.
+   - Paste your Google **Client ID** and **Client Secret**.
+4. In **Supabase Dashboard → Authentication → URL Configuration**:
+   - Set **Site URL** to your frontend URL (e.g. `http://localhost:3000`).
+   - Add your callback URL to **Redirect URLs** (e.g. `http://localhost:3000/auth/callback`).
+
+### C. Phone OTP via Meta WhatsApp Cloud API Setup
+1. **Meta Developers / Business Manager**:
+   - Create a **WhatsApp Business** app and link your business phone number.
+   - Create a **System User** in Meta Business Settings and generate a **permanent access token** with `whatsapp_business_messaging` permission.
+   - In **WhatsApp Manager → Message Templates**, create an **Authentication** category template (one-time passcode with copy-code button) and wait for Meta approval.
+   - Add `META_WHATSAPP_PHONE_NUMBER_ID`, `META_WHATSAPP_WABA_ID`, `META_WHATSAPP_ACCESS_TOKEN`, `META_WHATSAPP_OTP_TEMPLATE_NAME`, and `META_WHATSAPP_OTP_TEMPLATE_LANG` to `.env`.
+2. **Supabase Dashboard**:
+   - Go to **Authentication → Providers → Phone** and enable **Phone**.
+   - Go to **Authentication → Hooks → Send SMS Hook**:
+     - Enable the hook.
+     - Set the **HTTPS URL** to your publicly reachable FastAPI endpoint:
+       ```text
+       https://<your-api-domain>/api/v1/auth/hooks/send-sms
+       ```
+       *(For local development, expose port 8000 with `ngrok http 8000` and use the ngrok HTTPS URL.)*
+     - Click **Generate Secret**, copy the `v1,whsec_...` secret, and paste it into `SUPABASE_SMS_HOOK_SECRET` in `.env`.
+
+---
+
+## 4. API Endpoints Reference
+
+Base prefix: `/api/v1`
+
+### Email & Password
+| Method | Endpoint | Auth | Description |
+|---|---|---|---|
+| `POST` | `/api/v1/auth/register/email` | Public | Register new email/password user (`first_name`, `last_name`, `mobile`, `email`, `password`). Rejects duplicates. |
+| `POST` | `/api/v1/auth/login/email` | Public | Login existing or new email/password user. Records `login_events` (`method='password'`). |
+| `POST` | `/api/v1/auth/password/forgot` | Public | Send Supabase password reset email. |
+
+### Google OAuth
+| Method | Endpoint | Auth | Description |
+|---|---|---|---|
+| `GET` | `/api/v1/auth/google/url` | Public | Returns Google OAuth URL (`?redirect_to=...`). |
+| `POST` | `/api/v1/auth/google/callback` | Public | Exchanges PKCE `code` (or validates `access_token`), syncs profile, enforces one-method rule, records `login_events` (`method='google'`). |
+| `POST` | `/api/v1/auth/google/id-token` | Public | Sign in with a Google ID token (mobile / Google One Tap). |
+
+### Phone OTP (Meta WhatsApp Cloud API)
+| Method | Endpoint | Auth | Description |
+|---|---|---|---|
+| `POST` | `/api/v1/auth/phone/send-otp` | Public | Sends OTP via WhatsApp (`phone` in E.164 like `+919876543210`, `mode`: `"register"` or `"login"`). |
+| `POST` | `/api/v1/auth/phone/verify-otp` | Public | Verifies OTP, creates/loads session, syncs profile, records `login_events` (`method='phone_otp'`). |
+| `POST` | `/api/v1/auth/hooks/send-sms` | Supabase Webhook | Called only by Supabase Auth. Verifies Standard Webhooks signature and sends OTP via Meta WhatsApp Cloud API. |
+
+### Session, Profile & Last Login
+| Method | Endpoint | Auth | Description |
+|---|---|---|---|
+| `POST` | `/api/v1/auth/refresh` | Public | Refresh an expired access token using `refresh_token`. |
+| `POST` | `/api/v1/auth/logout` | Bearer JWT | Sign out current session. |
+| `GET` | `/api/v1/auth/me` | Bearer JWT | Returns current user's profile, `login_method`, and `last_login` (`last_sign_in_at`, `last_event_at`, `method`, `user_agent`). |
+| `PATCH` | `/api/v1/auth/me` | Bearer JWT | Update `first_name`, `last_name`, `mobile`, or `avatar_path` (respects RLS & role escalation trigger). |
+| `GET` | `/api/v1/auth/me/login-history` | Bearer JWT | Returns `last_sign_in_at` and recent rows from `public.login_events`. |
+
+---
+
+## 5. Plans, Versioned Data & Razorpay Payments
+
+### A. Database Changes (Run Once in Supabase SQL Editor)
+1. Open **Supabase Dashboard → SQL Editor → New Query**.
+2. Copy and run **`migrations/001_plans_payments_entitlements.sql`**.
+3. What this safe, additive migration does:
+   - Adds `data_version integer NOT NULL DEFAULT 1` to `chapters`, `chapter_items`, `chapter_item_tests`, `tests`, `circulars`, `codes`, and `acceptance_criteria` (all existing rows automatically become **v1**).
+   - Creates `public.plans`, `public.payments`, and `public.user_entitlements` with Row Level Security enabled.
+
+### B. Razorpay Setup
+1. Log in to **Razorpay Dashboard** (start in **Test Mode**).
+2. Go to **Account & Settings → API Keys → Generate Key** and add to `.env`:
+   - `RAZORPAY_KEY_ID`
+   - `RAZORPAY_KEY_SECRET`
+3. Go to **Account & Settings → Webhooks → Add New Webhook**:
+   - **Webhook URL:** `https://<your-api-domain>/api/v1/billing/payments/webhook`
+   - **Secret:** Set a strong secret and paste it into `RAZORPAY_WEBHOOK_SECRET` in `.env`.
+   - **Active Events:** Select `payment.captured`, `payment.failed`, and `refund.processed`.
+
+### C. Billing & Plans Endpoints
+| Method | Endpoint | Auth | Description |
+|---|---|---|---|
+| `POST` | `/api/v1/billing/admin/plans` | Admin JWT | Create a time-based plan (`duration_days`, `project_category_id`, `unlocks_versions`, optional `requires_version` for upgrades). |
+| `PATCH` | `/api/v1/billing/admin/plans/{plan_id}` | Admin JWT | Update price, duration, versions, or active status. |
+| `GET` | `/api/v1/billing/admin/plans` | Admin JWT | List all plans (including inactive). |
+| `GET` | `/api/v1/billing/plans` | Bearer JWT | List active plans with `user_eligible` and `already_owned` flags for the logged-in user. |
+| `POST` | `/api/v1/billing/payments/create-order` | Bearer JWT | Create a Razorpay order for an eligible plan/upgrade. |
+| `POST` | `/api/v1/billing/payments/verify` | Bearer JWT | Verify Razorpay Checkout signature and unlock time-based access. |
+| `POST` | `/api/v1/billing/payments/webhook` | Razorpay Webhook | Server-to-server backup for `payment.captured`, `payment.failed`, and `refund.processed`. |
+| `GET` | `/api/v1/billing/me/entitlements` | Bearer JWT | View active unlocked versions per category and expiry dates. |

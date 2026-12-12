@@ -1,0 +1,39 @@
+-- ============================================================================
+-- Migration 013: chapters
+-- Verified against live Supabase on 2026-12-11.
+-- Table ALREADY EXISTS — do NOT recreate it or replace RLS policies.
+-- This file documents the live schema used by the Chapters APIs.
+-- ============================================================================
+
+-- Live columns (confirmed):
+--   id uuid PK DEFAULT gen_random_uuid()
+--   project_category_id uuid NOT NULL
+--     REFERENCES project_categories(id) ON DELETE CASCADE
+--   sort_order integer NOT NULL DEFAULT 0
+--   created_at timestamptz NOT NULL DEFAULT now()
+--   chapter_number text NOT NULL DEFAULT ''
+--   title text NOT NULL
+--   description text NULL
+--   added_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL
+--   added_by_name text NULL
+--   data_version integer NOT NULL DEFAULT 1 CHECK (data_version >= 1)
+--
+-- Unique (confirmed):
+--   (project_category_id, chapter_number)
+--
+-- Incoming FK (confirmed):
+--   chapter_items.chapter_id -> chapters(id) ON DELETE CASCADE
+--
+-- Live trigger (confirmed):
+--   aaa_divert_for_review BEFORE INSERT OR DELETE OR UPDATE
+--     => divert_for_review('chapters.create', 'chapters.edit', 'chapters.delete')
+--
+-- Live RLS (confirmed — keep these):
+--   SELECT  "Anyone can view chapters" TO anon, authenticated USING (true)
+--   INSERT  has_permission('chapters.create')
+--   UPDATE  has_permission('chapters.edit')
+--   DELETE  has_permission('chapters.delete')
+--   ALL     has_permission('chapters.manage')
+--
+-- Backend APIs use the service role (bypasses RLS). When auth.uid() is null,
+-- divert_for_review applies INSERT/UPDATE/DELETE immediately.

@@ -1,0 +1,57 @@
+-- ============================================================================
+-- Migration 009: test_types, test_materials, construction_operations, test_on_options
+-- Verified against live Supabase on 2026-12-10.
+-- Tables ALREADY EXIST — do NOT recreate them or replace RLS policies.
+-- This file documents the live schema used by the Test Refs admin APIs.
+-- ============================================================================
+
+-- Live test_types columns (confirmed):
+--   id uuid PK DEFAULT gen_random_uuid()
+--   name text NOT NULL UNIQUE
+--   sort_order integer NOT NULL DEFAULT 0
+--   created_at timestamptz NOT NULL DEFAULT now()
+--
+-- Live test_materials columns (confirmed):
+--   id uuid PK DEFAULT gen_random_uuid()
+--   name text NOT NULL UNIQUE
+--   sort_order integer NOT NULL DEFAULT 0
+--   created_at timestamptz NOT NULL DEFAULT now()
+--   is_standard boolean NOT NULL DEFAULT true
+--
+-- Live construction_operations columns (confirmed):
+--   id uuid PK DEFAULT gen_random_uuid()
+--   name text NOT NULL UNIQUE
+--   sort_order integer NOT NULL DEFAULT 0
+--   created_at timestamptz NOT NULL DEFAULT now()
+--
+-- Live test_on_options columns (confirmed):
+--   id uuid PK DEFAULT gen_random_uuid()
+--   name text NOT NULL UNIQUE
+--   sort_order integer NOT NULL DEFAULT 0
+--   created_at timestamptz NOT NULL DEFAULT now()
+--
+-- Live FKs from tests:
+--   tests.test_type -> test_types(name)       ON UPDATE CASCADE
+--   tests.test_on   -> test_on_options(name)  ON UPDATE CASCADE
+--
+-- Live rename cascades:
+--   test_materials AFTER UPDATE -> cascade_test_material_rename()
+--     updates tests.test_material, chapter_items.material, chapter_item_tests.group_value
+--   construction_operations AFTER UPDATE -> cascade_construction_operation_rename()
+--     updates tests.test_material, chapter_items.construction_operations,
+--     chapter_item_tests.group_value
+--
+-- Live trigger on all four tables:
+--   aaa_divert_for_review BEFORE INSERT OR DELETE OR UPDATE
+--     => divert_for_review(
+--          'test_refs.manage',
+--          'test_refs.manage',
+--          'test_refs.manage'
+--        )
+--
+-- Live RLS:
+--   SELECT open to authenticated
+--   ALL manage via has_permission('test_refs.manage')
+--
+-- Backend APIs use the service role (bypasses RLS). When auth.uid() is null,
+-- divert_for_review applies INSERT/UPDATE/DELETE immediately.

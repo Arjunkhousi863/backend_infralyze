@@ -1,0 +1,43 @@
+-- ============================================================================
+-- Migration 012: circulars
+-- Verified against live Supabase on 2026-12-11.
+-- Table ALREADY EXISTS — do NOT recreate it or replace RLS policies.
+-- This file documents the live schema used by the Circulars APIs.
+-- ============================================================================
+
+-- Live columns (confirmed):
+--   id uuid PK DEFAULT gen_random_uuid()
+--   title text NOT NULL
+--   circular_date date NOT NULL DEFAULT CURRENT_DATE
+--   category text NOT NULL DEFAULT 'General'
+--     REFERENCES circular_categories(name) ON UPDATE CASCADE
+--   issued_by text NOT NULL DEFAULT ''
+--     REFERENCES circular_issuers(name) ON UPDATE CASCADE
+--   description text NULL
+--   notify_push boolean NOT NULL DEFAULT false
+--   file_path text NOT NULL
+--   uploaded_by uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE
+--   uploader_name text NULL
+--   created_at timestamptz NOT NULL DEFAULT now()
+--   data_version integer NOT NULL DEFAULT 1 CHECK (data_version >= 1)
+--
+-- description stores a rich-text JSON document as text when present.
+-- file_path is a private storage object path:
+--   {uploaded_by}/{timestamp}-{filename}.pdf
+--
+-- Storage bucket (confirmed):
+--   circulars (private)
+--   SELECT allowed for anon + authenticated
+--
+-- Live trigger (confirmed):
+--   aaa_divert_for_review BEFORE INSERT OR DELETE OR UPDATE
+--     => divert_for_review('circulars.create', 'circulars.edit', 'circulars.delete')
+--
+-- Live RLS (confirmed — keep these):
+--   SELECT  open to anon + authenticated
+--   INSERT  auth.uid() = uploaded_by AND has_permission('circulars.create')
+--   UPDATE  has_permission('circulars.edit')
+--   DELETE  has_permission('circulars.delete')
+--
+-- Backend APIs use the service role (bypasses RLS). When auth.uid() is null,
+-- divert_for_review applies INSERT/UPDATE/DELETE immediately.

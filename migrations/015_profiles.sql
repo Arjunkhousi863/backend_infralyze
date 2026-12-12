@@ -1,0 +1,33 @@
+-- ============================================================================
+-- Migration 015: profiles
+-- Verified against live Supabase on 2026-12-12.
+-- Table ALREADY EXISTS — do NOT recreate it or replace RLS policies.
+-- This file documents the live schema used by the Admin User Management APIs.
+-- ============================================================================
+
+-- Live columns (confirmed):
+--   id uuid PK REFERENCES auth.users(id) ON DELETE CASCADE
+--   first_name text NULL
+--   last_name text NULL
+--   email text NULL
+--   mobile text NULL
+--   created_at timestamptz NOT NULL DEFAULT now()
+--   role text NOT NULL DEFAULT 'consumer'
+--     CHECK (role IN ('admin', 'maintainer', 'consumer', 'viewer'))
+--   avatar_path text NULL
+--
+-- Live trigger (confirmed):
+--   prevent_role_change BEFORE UPDATE
+--     => prevent_role_self_escalation()
+--     Blocks a role change when auth.uid() is set and the caller is not an admin.
+--     Service-role writes (auth.uid() is null) are allowed. The API still
+--     requires an admin JWT before it uses the service role.
+--
+-- Live RLS (confirmed — keep these):
+--   SELECT/UPDATE own row when auth.uid() = id
+--   SELECT/UPDATE any row when is_admin()
+--
+-- auth.users is deleted through the Supabase Auth admin API.
+-- profiles rows are removed by ON DELETE CASCADE.
+--
+-- Backend APIs use the service role (bypasses RLS).

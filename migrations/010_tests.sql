@@ -1,0 +1,37 @@
+-- ============================================================================
+-- Migration 010: tests
+-- Verified against live Supabase on 2026-12-11.
+-- Table ALREADY EXISTS — do NOT recreate it or replace RLS policies.
+-- This file documents the live schema used by the Tests APIs.
+-- ============================================================================
+
+-- Live columns (confirmed):
+--   id uuid PK DEFAULT gen_random_uuid()
+--   test_name text NOT NULL
+--   test_type text NOT NULL REFERENCES test_types(name) ON UPDATE CASCADE
+--   test_material text[] NOT NULL
+--   test_method text NOT NULL
+--   uploaded_by uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE
+--   uploader_name text NULL
+--   created_at timestamptz NOT NULL DEFAULT now()
+--   test_on text NOT NULL REFERENCES test_on_options(name) ON UPDATE CASCADE
+--   data_version integer NOT NULL DEFAULT 1 CHECK (data_version >= 1)
+--
+-- Incoming FK:
+--   chapter_item_tests.test_id -> tests(id) ON DELETE CASCADE
+--
+-- Live trigger (confirmed):
+--   aaa_divert_for_review BEFORE INSERT OR DELETE OR UPDATE
+--     => divert_for_review('tests.create', 'tests.edit', 'tests.delete')
+--
+-- Live RLS (confirmed — keep these):
+--   SELECT  open to anon + authenticated
+--   INSERT  auth.uid() = uploaded_by AND has_permission('tests.create')
+--   UPDATE  has_permission('tests.edit')
+--   DELETE  has_permission('tests.delete')
+--
+-- test_material stores test_materials.name values when test_on = 'Material',
+-- and construction_operations.name values when test_on = 'Construction Operation'.
+--
+-- Backend APIs use the service role (bypasses RLS). When auth.uid() is null,
+-- divert_for_review applies INSERT/UPDATE/DELETE immediately.

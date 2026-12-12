@@ -1,0 +1,35 @@
+-- ============================================================================
+-- Migration 011: acceptance_criteria
+-- Verified against live Supabase on 2026-12-11.
+-- Table ALREADY EXISTS — do NOT recreate it or replace RLS policies.
+-- This file documents the live schema used by the Acceptance Criteria APIs.
+-- ============================================================================
+
+-- Live columns (confirmed):
+--   id uuid PK DEFAULT gen_random_uuid()
+--   criteria_text text NOT NULL
+--   uploaded_by uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE
+--   uploader_name text NULL
+--   created_at timestamptz NOT NULL DEFAULT now()
+--   name text NOT NULL
+--   data_version integer NOT NULL DEFAULT 1 CHECK (data_version >= 1)
+--
+-- criteria_text stores a rich-text JSON document as text.
+-- Existing rows are JSON objects with type = 'doc'.
+--
+-- Live trigger (confirmed):
+--   aaa_divert_for_review BEFORE INSERT OR DELETE OR UPDATE
+--     => divert_for_review(
+--          'acceptance_criteria.create',
+--          'acceptance_criteria.edit',
+--          'acceptance_criteria.delete'
+--        )
+--
+-- Live RLS (confirmed — keep these):
+--   SELECT  open to anon + authenticated
+--   INSERT  auth.uid() = uploaded_by AND has_permission('acceptance_criteria.create')
+--   UPDATE  has_permission('acceptance_criteria.edit')
+--   DELETE  has_permission('acceptance_criteria.delete')
+--
+-- Backend APIs use the service role (bypasses RLS). When auth.uid() is null,
+-- divert_for_review applies INSERT/UPDATE/DELETE immediately.

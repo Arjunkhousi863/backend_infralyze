@@ -1,0 +1,39 @@
+-- ============================================================================
+-- Migration 007: project_categories
+-- Verified against live Supabase on 2026-12-09.
+-- Table ALREADY EXISTS — do NOT recreate it or replace RLS policies.
+-- This file documents the live schema used by the Project Categories APIs.
+-- ============================================================================
+
+-- Live columns (confirmed):
+--   id uuid PK DEFAULT gen_random_uuid()
+--   name text NOT NULL UNIQUE
+--   image_path text NOT NULL DEFAULT ''
+--   sort_order integer NOT NULL DEFAULT 0
+--   created_at timestamptz NOT NULL DEFAULT now()
+--   slug text NOT NULL UNIQUE
+--   coming_soon boolean NOT NULL DEFAULT false
+--   icon text NOT NULL DEFAULT 'ruler'
+--
+-- Live trigger (confirmed):
+--   aaa_divert_for_review BEFORE INSERT OR DELETE OR UPDATE
+--     => divert_for_review(
+--          'sor_categories.manage',
+--          'sor_categories.manage',
+--          'sor_categories.manage'
+--        )
+--
+-- Live RLS policies (confirmed — keep these):
+--   SELECT "Anyone can view project categories"
+--          TO anon, authenticated USING (true)
+--   ALL    "rbac manage project_categories"
+--          TO authenticated
+--          USING/WITH CHECK (has_permission('sor_categories.manage'))
+--
+-- Storage bucket (confirmed):
+--   project-categories (public)
+--   Existing image_path values store the full public URL, e.g.
+--   https://<project>.supabase.co/storage/v1/object/public/project-categories/<file>
+--
+-- Backend APIs use the service role (bypasses RLS). When auth.uid() is null,
+-- divert_for_review applies INSERT/UPDATE/DELETE immediately.

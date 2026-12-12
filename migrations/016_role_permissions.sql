@@ -1,0 +1,30 @@
+-- ============================================================================
+-- Migration 016: role_permissions
+-- Verified against live Supabase on 2026-12-12.
+-- Table ALREADY EXISTS — do NOT recreate it or replace RLS policies.
+-- This file documents the live schema used by the Role Permissions APIs.
+-- ============================================================================
+
+-- Live columns (confirmed):
+--   role text NOT NULL
+--   permission text NOT NULL
+--   PRIMARY KEY (role, permission)
+--   CHECK (role IN ('guest', 'maintainer', 'consumer', 'viewer'))
+--
+-- admin is not a role in this table.
+-- has_permission(p) returns true for every permission when user_role() = 'admin'.
+-- When auth.uid() is null, has_permission(p) is true only if role = 'guest'
+-- has that permission.
+-- Otherwise it is true when a row exists for user_role() and p.
+--
+-- Live RLS (confirmed — keep these):
+--   SELECT  "Anyone can view role permissions" TO anon, authenticated USING (true)
+--   ALL     "Admins can manage role permissions" TO authenticated
+--           USING/WITH CHECK (is_admin())
+--
+-- No triggers.
+--
+-- The default grant set used by POST /role-permissions/admin/reset is the
+-- 41-row snapshot stored in app/core/role_permissions.py.
+--
+-- Backend APIs use the service role (bypasses RLS).

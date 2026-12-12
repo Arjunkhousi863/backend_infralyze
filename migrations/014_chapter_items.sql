@@ -1,0 +1,53 @@
+-- ============================================================================
+-- Migration 014: chapter_items
+-- Verified against live Supabase on 2026-12-12.
+-- Table ALREADY EXISTS — do NOT recreate it or replace RLS policies.
+-- This file documents the live schema used by the Chapter Items APIs.
+-- ============================================================================
+
+-- Live columns (confirmed):
+--   id uuid PK DEFAULT gen_random_uuid()
+--   chapter_id uuid NOT NULL REFERENCES chapters(id) ON DELETE CASCADE
+--   item_number text NOT NULL
+--   title text NOT NULL
+--   description text NULL
+--   sort_order integer NOT NULL DEFAULT 0
+--   created_at timestamptz NOT NULL DEFAULT now()
+--   scope text NULL
+--   material text[] NULL
+--   job_mix_formula text NULL
+--   construction_operation text NULL
+--   opening_to_traffic text NULL
+--   tips_and_tricks text NULL
+--   added_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL
+--   added_by_name text NULL
+--   construction_operations text[] NULL
+--   unit text NULL
+--   rate numeric NULL
+--   data_version integer NOT NULL DEFAULT 1 CHECK (data_version >= 1)
+--
+-- Unique (confirmed):
+--   (chapter_id, item_number)
+--
+-- material values match test_materials.name.
+-- construction_operations values match construction_operations.name.
+--
+-- Incoming FK (confirmed):
+--   chapter_item_tests.chapter_item_id -> chapter_items(id) ON DELETE CASCADE
+--
+-- Live triggers (confirmed):
+--   a00_enforce_chapter_item_perms BEFORE INSERT OR UPDATE
+--     => enforce_chapter_item_perms()
+--     (skipped when auth.uid() is null, which is the service-role path)
+--   aaa_divert_for_review BEFORE INSERT OR DELETE OR UPDATE
+--     => divert_for_review('chapter_items.create', '*', 'chapter_items.delete')
+--
+-- Live RLS (confirmed — keep these):
+--   SELECT  "Anyone can view chapter items" TO anon, authenticated USING (true)
+--   INSERT  has_permission('chapter_items.create')
+--   UPDATE  chapter_items.edit OR chapter_item_details create/edit/delete
+--   DELETE  has_permission('chapter_items.delete')
+--   ALL     has_permission('chapter_items.manage')
+--
+-- Backend APIs use the service role (bypasses RLS). When auth.uid() is null,
+-- divert_for_review applies INSERT/UPDATE/DELETE immediately.

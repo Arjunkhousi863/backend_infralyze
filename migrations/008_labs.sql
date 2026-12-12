@@ -1,0 +1,38 @@
+-- ============================================================================
+-- Migration 008: labs
+-- Verified against live Supabase on 2026-12-09.
+-- Table ALREADY EXISTS — do NOT recreate it or replace RLS policies.
+-- This file documents the live schema used by the Labs APIs.
+-- ============================================================================
+
+-- Live columns (confirmed):
+--   id uuid PK DEFAULT gen_random_uuid()
+--   name text NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 200)
+--   lab_type text NOT NULL CHECK (lab_type IN ('private', 'government'))
+--   contact_person text NULL
+--   contact_mobile text NULL
+--   address text NULL
+--   email text NULL
+--   website text NULL
+--   description text NULL CHECK (word count <= 50)
+--   logo_path text NULL
+--   uploaded_by uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE
+--   created_at timestamptz NOT NULL DEFAULT now()
+--   map_url text NULL CHECK (map_url IS NULL OR map_url ~* '^https?://')
+--
+-- Live trigger (confirmed):
+--   aaa_divert_for_review BEFORE INSERT OR DELETE OR UPDATE
+--     => divert_for_review('labs.create', 'labs.edit', 'labs.delete')
+--
+-- Live RLS (confirmed — keep these):
+--   SELECT  has_permission('labs.view')
+--   INSERT  auth.uid() = uploaded_by AND has_permission('labs.create')
+--   UPDATE  has_permission('labs.edit')
+--   DELETE  has_permission('labs.delete')
+--
+-- Storage bucket (confirmed):
+--   lab-images (public)
+--   Existing logo_path values are relative: {user_id}/{timestamp}-{filename}.ext
+--
+-- Backend APIs use the service role (bypasses RLS). When auth.uid() is null,
+-- divert_for_review applies INSERT/UPDATE/DELETE immediately.

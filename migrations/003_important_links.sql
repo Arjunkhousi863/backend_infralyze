@@ -1,0 +1,33 @@
+-- ============================================================================
+-- Migration 003: important_links
+-- Verified against live Supabase on 2026-12-08.
+-- Table ALREADY EXISTS — do NOT recreate it or replace RLS policies.
+-- This file documents the live schema used by the Important Links APIs.
+-- ============================================================================
+
+-- Live columns (confirmed):
+--   id uuid PK DEFAULT gen_random_uuid()
+--   name text NOT NULL
+--       CHECK (char_length(btrim(name)) BETWEEN 1 AND 200)
+--   url text NOT NULL
+--       CHECK (url ~* '^https?://')
+--   sort_order integer NOT NULL DEFAULT 0
+--   created_at timestamptz NOT NULL DEFAULT now()
+--
+-- Live trigger (confirmed):
+--   aaa_divert_for_review BEFORE INSERT OR DELETE OR UPDATE
+--     => divert_for_review(
+--          'important_links.manage',
+--          'important_links.manage',
+--          'important_links.manage'
+--        )
+--
+-- Live RLS policies (confirmed — keep these):
+--   SELECT "Anyone can view important links"
+--          TO anon, authenticated USING (true)
+--   ALL    "rbac manage important_links"
+--          TO authenticated
+--          USING/WITH CHECK (has_permission('important_links.manage'))
+--
+-- Backend APIs use the service role (bypasses RLS). When auth.uid() is null,
+-- divert_for_review applies INSERT/UPDATE/DELETE immediately.

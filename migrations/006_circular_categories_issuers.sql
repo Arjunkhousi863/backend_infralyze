@@ -1,0 +1,37 @@
+-- ============================================================================
+-- Migration 006: circular_categories + circular_issuers
+-- Verified against live Supabase on 2026-12-09.
+-- Tables ALREADY EXIST — do NOT recreate them or replace RLS policies.
+-- This file documents the live schema used by the Circular Refs admin APIs.
+-- ============================================================================
+
+-- Live circular_categories columns (confirmed):
+--   id uuid PK DEFAULT gen_random_uuid()
+--   name text NOT NULL UNIQUE
+--   sort_order integer NOT NULL DEFAULT 0
+--   created_at timestamptz NOT NULL DEFAULT now()
+--
+-- Live circular_issuers columns (confirmed):
+--   id uuid PK DEFAULT gen_random_uuid()
+--   name text NOT NULL UNIQUE
+--   sort_order integer NOT NULL DEFAULT 0
+--   created_at timestamptz NOT NULL DEFAULT now()
+--
+-- Live FKs from circulars:
+--   circulars.category  -> circular_categories(name) ON UPDATE CASCADE
+--   circulars.issued_by -> circular_issuers(name)    ON UPDATE CASCADE
+--
+-- Live trigger on both tables:
+--   aaa_divert_for_review BEFORE INSERT OR DELETE OR UPDATE
+--     => divert_for_review(
+--          'circular_refs.manage',
+--          'circular_refs.manage',
+--          'circular_refs.manage'
+--        )
+--
+-- Live RLS:
+--   SELECT open to anon + authenticated
+--   ALL manage via has_permission('circular_refs.manage')
+--
+-- Backend APIs use the service role (bypasses RLS). When auth.uid() is null,
+-- divert_for_review applies INSERT/UPDATE/DELETE immediately.

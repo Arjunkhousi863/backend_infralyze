@@ -1,0 +1,40 @@
+-- ============================================================================
+-- Migration 018: analytics (page_views + login_events)
+-- Verified against live Supabase on 2026-12-12.
+-- Tables ALREADY EXIST — do NOT recreate them or replace RLS policies.
+-- This file documents the live schema used by the Analytics APIs.
+-- ============================================================================
+
+-- public.page_views
+--   id bigint PK GENERATED ALWAYS AS IDENTITY
+--   user_id uuid NOT NULL DEFAULT auth.uid() REFERENCES profiles(id) ON DELETE CASCADE
+--   path text NOT NULL CHECK (char_length(path) BETWEEN 1 AND 500)
+--   created_at timestamptz NOT NULL DEFAULT now()
+--   INDEX page_views_created_at_idx (created_at DESC)
+--
+-- Live RLS:
+--   SELECT when has_permission('analytics.view')
+--   INSERT when user_id = auth.uid()
+--
+-- Live helpers:
+--   top_pages(p_since timestamptz, p_limit int DEFAULT 15)
+--     => (path text, views bigint, users bigint)
+--   top_page_viewers(p_since timestamptz, p_limit int DEFAULT 15)
+--     => (user_id uuid, views bigint)
+--
+-- public.login_events
+--   id bigint PK GENERATED ALWAYS AS IDENTITY
+--   user_id uuid NOT NULL REFERENCES profiles(id) ON DELETE CASCADE
+--   method text NOT NULL DEFAULT 'password'
+--   user_agent text NULL
+--   created_at timestamptz NOT NULL DEFAULT now()
+--   INDEX login_events_created_at_idx (created_at DESC)
+--   INDEX login_events_user_id_idx (user_id, created_at DESC)
+--
+-- Live RLS:
+--   SELECT when has_permission('analytics.view')
+--   INSERT when user_id = auth.uid()
+--
+-- Auth APIs already insert login_events on email / google / phone login.
+-- Frontend should call POST /api/v1/analytics/page-views to record each route visit.
+-- Backend analytics reads use the service role (bypasses RLS).

@@ -1,0 +1,56 @@
+-- ============================================================================
+-- Migration 017: change_requests
+-- Verified against live Supabase on 2026-12-12.
+-- Table ALREADY EXISTS — do NOT recreate it or replace RLS policies.
+-- This file documents the live schema used by the Change Requests APIs.
+-- ============================================================================
+
+-- Live columns (confirmed):
+--   id uuid PK DEFAULT gen_random_uuid()
+--   table_name text NOT NULL
+--   action text NOT NULL
+--     CHECK (action IN ('insert', 'update', 'delete', 'replace'))
+--   record_id text NULL
+--   old_data jsonb NULL
+--   new_data jsonb NULL
+--   summary text NULL
+--   status text NOT NULL DEFAULT 'pending'
+--     CHECK (status IN ('pending', 'approved', 'rejected', 'failed', 'undone'))
+--   requested_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL
+--   requested_by_name text NULL
+--   created_at timestamptz NOT NULL DEFAULT now()
+--   reviewed_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL
+--   reviewed_at timestamptz NULL
+--   review_note text NULL
+--   error text NULL
+--   undone_by uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL
+--   undone_at timestamptz NULL
+--
+-- Live index (confirmed):
+--   change_requests_status_created_idx (status, created_at DESC)
+--
+-- Live RLS (confirmed — keep these):
+--   SELECT "Admins and requesters can view change requests" TO authenticated
+--          USING (is_admin() OR requested_by = auth.uid())
+--   No INSERT / UPDATE / DELETE policies for authenticated.
+--   Direct table writes use the service role (bypasses RLS).
+--
+-- Live helper functions (security definer):
+--   file_change_request(p_table, p_action, p_record_id, p_old, p_new)
+--     Inserts a pending row. requested_by comes from auth.uid().
+--     EXECUTE is service_role / postgres only; the FastAPI create path
+--     inserts into change_requests with the service role instead.
+--   apply_change(p_id)     — admin-only (is_admin()); applies pending change
+--   reject_change(p_id, p_note) — admin-only; marks pending/failed as rejected
+--   undo_change(p_id)      — admin-only; reverses an approved change
+--
+-- Live trigger divert_for_review on content tables:
+--   When auth.uid() is null (service role), the write applies immediately.
+--   When the caller has changes.bypass_review (admins always do via
+--   has_permission), the write applies immediately.
+--   Otherwise a pending change_requests row is filed and the write is cancelled.
+--
+-- Workflow:
+--   Maintainer proposes insert/update/delete via POST /api/v1/change-requests.
+--   Admin lists pending rows, then approve / reject / undo via the review APIs.
+--   Approve/reject/undo call the RPCs with the admin JWT so is_admin() passes.

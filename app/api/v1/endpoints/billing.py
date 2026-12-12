@@ -1,0 +1,102 @@
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, Query, Request
+
+from app.core.security import CurrentUser, get_current_user, require_role
+from app.schemas.billing import (
+    CreateOrderRequest,
+    CreateOrderResponse,
+    PlanCreateRequest,
+    PlanResponse,
+    PlanUpdateRequest,
+    UserAccessSummaryResponse,
+    VerifyPaymentRequest,
+    VerifyPaymentResponse,
+)
+from app.services.billing_service import BillingService
+
+router = APIRouter(prefix="/billing", tags=["Plans & Razorpay Payments"])
+
+
+# ---------- 1. Admin Plan Management ----------
+
+@router.post("/admin/plans", response_model=PlanResponse)
+def admin_create_plan(
+    body: PlanCreateRequest,
+    admin_user: CurrentUser = Depends(require_role("admin")),
+):
+    """Admin-only: Create a new time-based versioned plan or upgrade plan."""
+    return BillingService.create_plan(body, admin_user_id=admin_user.id)
+
+
+@router.patch("/admin/plans/{plan_id}", response_model=PlanResponse)
+def admin_update_plan(
+    plan_id: str,
+    body: PlanUpdateRequest,
+    admin_user: CurrentUser = Depends(require_role("admin")),
+):
+    """Admin-only: Update price, duration_days, unlocked versions, or active status."""
+    return BillingService.update_plan(plan_id, body)
+
+
+@router.get("/admin/plans", response_model=List[PlanResponse])
+def admin_list_all_plans(
+    project_category_id: Optional[str] = Query(default=None),
+    admin_user: CurrentUser = Depends(require_role("admin")),
+):
+    """Admin-only: List all plans (including inactive)."""
+    return BillingService.list_plans(
+        user_id=None, project_category_id=project_category_id, include_inactive=True
+    )
+
+
+# ---------- 2. User Plan Discovery ----------
+
+@router.get("/plans", response_model=List[PlanResponse])
+def list_plans_for_user(
+    project_category_id: Optional[str] = Query(default=None),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """
+    List active plans with `user_eligible` and `already_owned` flags for the logged-in user.
+    Existing v1 users automatically see v2 upgrade plans as eligible!
+    """
+    return BillingService.list_plans(
+        user_id=user.id, project_category_id=project_category_id, include_inactive=False
+    )
+
+
+# ---------- 3. Razorpay Checkout & Webhook ----------
+
+@router.post("/payments/create-order", response_model=CreateOrderResponse)
+def create_razorpay_order(
+    body: CreateOrderRequest,
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Create a Razorpay order for an eligible plan or upgrade plan."""
+    return BillingService.create_order(body, user_id=user.id)
+
+
+@router.post("/payments/verify", response_model=VerifyPaymentResponse)
+def verify_razorpay_payment(
+    body: VerifyPaymentRequest,
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Verify Razorpay Checkout HMAC signature and grant time-based version entitlement."""
+    return BillingService.verify_payment(body, user_id=user.id)
+
+
+@router.post("/payments/webhook")
+async def razorpay_webhook(request: Request):
+    """Server-to-server Razorpay webhook (handles payment.captured, payment.failed, refund.processed)."""
+    raw_body = await request.body()
+    sig = request.headers.get("X-Razorpay-Signature")
+    return BillingService.handle_razorpay_webhook(raw_body=raw_body, signature=sig)
+
+
+# ---------- 4. My Entitlements / Access Summary ----------
+
+@router.get("/me/entitlements", response_model=UserAccessSummaryResponse)
+def get_my_entitlements(user: CurrentUser = Depends(get_current_user)):
+    """Return active unlocked versions per category and all time-based entitlements."""
+    return BillingService.get_user_access_summary(user_id=user.id, role=user.role)
