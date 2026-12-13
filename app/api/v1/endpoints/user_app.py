@@ -1,0 +1,359 @@
+"""
+Authenticated user APIs for Android / iOS / web app integration.
+
+Base path: /api/v1/user/...
+Requires Authorization: Bearer <access_token>
+Existing resource routes are unchanged; these are the clean app-facing aliases.
+"""
+
+from typing import List, Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query
+
+from app.core.security import CurrentUser, get_current_user
+from app.schemas.acceptance_criteria import AcceptanceCriteriaResponse
+from app.schemas.analytics import PageViewCreateRequest, PageViewResponse
+from app.schemas.auth import (
+    LoginHistoryResponse,
+    MessageResponse,
+    UpdateProfileRequest,
+    UserProfileResponse,
+)
+from app.schemas.billing import (
+    CreateOrderRequest,
+    CreateOrderResponse,
+    PlanResponse,
+    UserAccessSummaryResponse,
+    VerifyPaymentRequest,
+    VerifyPaymentResponse,
+)
+from app.schemas.chapter_items import ChapterItemResponse
+from app.schemas.chapters import ChapterResponse
+from app.schemas.circular_refs import CircularRefResponse
+from app.schemas.circulars import CircularResponse
+from app.schemas.quiz import QuizAttemptSummary, QuizResultResponse
+from app.schemas.role_permissions import MyPermissionsResponse
+from app.schemas.test_refs import TestMaterialResponse, TestRefResponse
+from app.schemas.tests import TestResponse
+from app.services.acceptance_criteria_service import AcceptanceCriteriaService
+from app.services.analytics_service import AnalyticsService
+from app.services.auth_service import AuthService
+from app.services.billing_service import BillingService
+from app.services.chapter_items_service import ChapterItemsService
+from app.services.chapters_service import ChaptersService
+from app.services.circular_refs_service import (
+    circular_categories_service,
+    circular_issuers_service,
+)
+from app.services.circulars_service import CircularsService
+from app.services.quiz_service import QuizService
+from app.services.role_permissions_service import RolePermissionsService
+from app.services.test_refs_service import (
+    construction_operations_service,
+    test_materials_service,
+    test_on_options_service,
+    test_types_service,
+)
+from app.services.tests_service import TestsService
+
+router = APIRouter(tags=["User (App)"])
+
+
+# ---------- Profile / session ----------
+
+@router.get("/me", response_model=UserProfileResponse)
+def user_get_me(user: CurrentUser = Depends(get_current_user)):
+    """Current user profile."""
+    return AuthService.get_me(user.id)
+
+
+@router.patch("/me", response_model=UserProfileResponse)
+def user_update_me(
+    body: UpdateProfileRequest,
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Update current user profile."""
+    return AuthService.update_me(user.id, user.access_token, body)
+
+
+@router.post("/logout", response_model=MessageResponse)
+def user_logout(user: CurrentUser = Depends(get_current_user)):
+    """Sign out current session."""
+    return AuthService.logout(user.access_token)
+
+
+@router.get("/me/login-history", response_model=LoginHistoryResponse)
+def user_login_history(
+    limit: int = Query(default=20, ge=1, le=100),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Recent login events for the current user."""
+    return AuthService.get_login_history(user.id, limit=limit)
+
+
+@router.get("/me/permissions", response_model=MyPermissionsResponse)
+def user_my_permissions(user: CurrentUser = Depends(get_current_user)):
+    """Permissions for the current user's role."""
+    return RolePermissionsService.for_profile_role(user.role)
+
+
+# ---------- Content catalog (requires login) ----------
+
+@router.get("/circulars", response_model=List[CircularResponse])
+def user_list_circulars(
+    category: Optional[str] = Query(default=None, min_length=1, max_length=200),
+    issued_by: Optional[str] = Query(default=None, min_length=1, max_length=200),
+    search: Optional[str] = Query(default=None, min_length=1, max_length=200),
+    data_version: Optional[int] = Query(default=None, ge=1),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """List circulars."""
+    return CircularsService.list_all(
+        category=category,
+        issued_by=issued_by,
+        search=search,
+        data_version=data_version,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/circulars/{circular_id}", response_model=CircularResponse)
+def user_get_circular(
+    circular_id: UUID,
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Get one circular."""
+    return CircularsService.get_by_id(str(circular_id))
+
+
+@router.get("/circular-categories", response_model=List[CircularRefResponse])
+def user_list_circular_categories(user: CurrentUser = Depends(get_current_user)):
+    """Circular categories for filters."""
+    return circular_categories_service.list_all()
+
+
+@router.get("/circular-issuers", response_model=List[CircularRefResponse])
+def user_list_circular_issuers(user: CurrentUser = Depends(get_current_user)):
+    """Circular issuers for filters."""
+    return circular_issuers_service.list_all()
+
+
+@router.get("/chapters", response_model=List[ChapterResponse])
+def user_list_chapters(
+    project_category_id: Optional[UUID] = Query(default=None),
+    data_version: Optional[int] = Query(default=None, ge=1),
+    search: Optional[str] = Query(default=None, min_length=1, max_length=200),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """List chapters."""
+    return ChaptersService.list_all(
+        project_category_id=str(project_category_id) if project_category_id else None,
+        data_version=data_version,
+        search=search,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/chapters/{chapter_id}", response_model=ChapterResponse)
+def user_get_chapter(
+    chapter_id: UUID,
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Get one chapter."""
+    return ChaptersService.get_by_id(str(chapter_id))
+
+
+@router.get("/chapter-items", response_model=List[ChapterItemResponse])
+def user_list_chapter_items(
+    chapter_id: Optional[UUID] = Query(default=None),
+    data_version: Optional[int] = Query(default=None, ge=1),
+    search: Optional[str] = Query(default=None, min_length=1, max_length=200),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """List chapter items."""
+    return ChapterItemsService.list_all(
+        chapter_id=str(chapter_id) if chapter_id else None,
+        data_version=data_version,
+        search=search,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/chapter-items/{item_id}", response_model=ChapterItemResponse)
+def user_get_chapter_item(
+    item_id: UUID,
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Get one chapter item."""
+    return ChapterItemsService.get_by_id(str(item_id))
+
+
+@router.get("/tests", response_model=List[TestResponse])
+def user_list_tests(
+    test_type: Optional[str] = Query(default=None, min_length=1, max_length=200),
+    test_on: Optional[str] = Query(default=None, min_length=1, max_length=200),
+    test_material: Optional[str] = Query(default=None, min_length=1, max_length=200),
+    data_version: Optional[int] = Query(default=None, ge=1),
+    search: Optional[str] = Query(default=None, min_length=1, max_length=200),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """List tests."""
+    return TestsService.list_all(
+        test_type=test_type,
+        test_on=test_on,
+        test_material=test_material,
+        data_version=data_version,
+        search=search,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/tests/{test_id}", response_model=TestResponse)
+def user_get_test(
+    test_id: UUID,
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Get one test."""
+    return TestsService.get_by_id(str(test_id))
+
+
+@router.get("/test-types", response_model=List[TestRefResponse])
+def user_list_test_types(user: CurrentUser = Depends(get_current_user)):
+    """Test types for filters."""
+    return test_types_service.list_all()
+
+
+@router.get("/test-materials", response_model=List[TestMaterialResponse])
+def user_list_test_materials(user: CurrentUser = Depends(get_current_user)):
+    """Test materials for filters."""
+    return test_materials_service.list_all()
+
+
+@router.get("/construction-operations", response_model=List[TestRefResponse])
+def user_list_construction_operations(user: CurrentUser = Depends(get_current_user)):
+    """Construction operations for filters."""
+    return construction_operations_service.list_all()
+
+
+@router.get("/test-on", response_model=List[TestRefResponse])
+def user_list_test_on(user: CurrentUser = Depends(get_current_user)):
+    """Test-on options for filters."""
+    return test_on_options_service.list_all()
+
+
+@router.get("/acceptance-criteria", response_model=List[AcceptanceCriteriaResponse])
+def user_list_acceptance_criteria(
+    search: Optional[str] = Query(default=None, min_length=1, max_length=200),
+    data_version: Optional[int] = Query(default=None, ge=1),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """List acceptance criteria."""
+    return AcceptanceCriteriaService.list_all(
+        search=search,
+        data_version=data_version,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/acceptance-criteria/{criteria_id}", response_model=AcceptanceCriteriaResponse)
+def user_get_acceptance_criteria(
+    criteria_id: UUID,
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Get one acceptance criteria record."""
+    return AcceptanceCriteriaService.get_by_id(str(criteria_id))
+
+
+# ---------- Billing ----------
+
+@router.get("/billing/plans", response_model=List[PlanResponse])
+def user_list_plans(
+    project_category_id: Optional[str] = Query(default=None),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Active plans with eligibility flags for the current user."""
+    return BillingService.list_plans(
+        user_id=user.id,
+        project_category_id=project_category_id,
+        include_inactive=False,
+    )
+
+
+@router.post("/billing/payments/create-order", response_model=CreateOrderResponse)
+def user_create_order(
+    body: CreateOrderRequest,
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Create Razorpay order."""
+    return BillingService.create_order(body, user_id=user.id)
+
+
+@router.post("/billing/payments/verify", response_model=VerifyPaymentResponse)
+def user_verify_payment(
+    body: VerifyPaymentRequest,
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Verify Razorpay payment and grant entitlement."""
+    return BillingService.verify_payment(body, user_id=user.id)
+
+
+@router.get("/billing/me/entitlements", response_model=UserAccessSummaryResponse)
+def user_entitlements(user: CurrentUser = Depends(get_current_user)):
+    """Active entitlements / unlocked versions for the current user."""
+    return BillingService.get_user_access_summary(user_id=user.id, role=user.role)
+
+
+# ---------- Quiz (logged-in extras) ----------
+
+@router.get("/quiz/attempts/{attempt_id}/answer-key", response_model=QuizResultResponse)
+def user_quiz_answer_key(
+    attempt_id: UUID,
+    guest_token: Optional[str] = Query(default=None),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Score + full answer key."""
+    return QuizService.get_result(
+        attempt_id=str(attempt_id),
+        user_id=user.id,
+        guest_token=guest_token,
+        include_answer_key=True,
+    )
+
+
+@router.get("/quiz/me/attempts", response_model=List[QuizAttemptSummary])
+def user_quiz_attempts(
+    limit: int = Query(default=20, ge=1, le=100),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Previous quiz attempts for the current user."""
+    return QuizService.list_my_attempts(user_id=user.id, limit=limit)
+
+
+# ---------- Analytics tracking ----------
+
+@router.post("/analytics/page-views", response_model=PageViewResponse, status_code=201)
+def user_track_page_view(
+    body: PageViewCreateRequest,
+    user: CurrentUser = Depends(get_current_user),
+):
+    """
+    Record a screen/page visit from the app.
+    Use path values like /home, /circulars, /labs, /tests/{id}.
+    """
+    return AnalyticsService.track_page_view(user.id, body)

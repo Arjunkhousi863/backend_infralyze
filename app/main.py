@@ -11,6 +11,17 @@ app = FastAPI(
     version="1.0.0",
     docs_url="/docs",
     redoc_url="/redoc",
+    openapi_tags=[
+        {
+            "name": "Public (App)",
+            "description": "No login required. Prefer `/api/v1/public/*` for Android/iOS/web app integration.",
+        },
+        {
+            "name": "User (App)",
+            "description": "Requires Bearer token. Prefer `/api/v1/user/*` for logged-in app features.",
+        },
+        {"name": "Health", "description": "Service health check."},
+    ],
 )
 
 app.add_middleware(

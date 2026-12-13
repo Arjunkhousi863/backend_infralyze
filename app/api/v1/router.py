@@ -14,6 +14,7 @@ from app.api.v1.endpoints.feedback import router as feedback_router
 from app.api.v1.endpoints.important_links import router as important_links_router
 from app.api.v1.endpoints.labs import router as labs_router
 from app.api.v1.endpoints.project_categories import router as project_categories_router
+from app.api.v1.endpoints.public_app import router as public_app_router
 from app.api.v1.endpoints.quiz import router as quiz_router
 from app.api.v1.endpoints.role_permissions import router as role_permissions_router
 from app.api.v1.endpoints.test_refs import (
@@ -23,9 +24,18 @@ from app.api.v1.endpoints.test_refs import (
     test_types_router,
 )
 from app.api.v1.endpoints.tests import router as tests_router
+from app.api.v1.endpoints.user_app import router as user_app_router
 from app.api.v1.endpoints.users import router as users_router
 
 api_router = APIRouter()
+
+# ---------- App-facing namespaces (Android / iOS / web client) ----------
+# Prefer these for new app integration. Existing resource routes below stay for
+# the admin panel and backward compatibility.
+api_router.include_router(public_app_router, prefix="/public")
+api_router.include_router(user_app_router, prefix="/user")
+
+# ---------- Existing resource routers (admin + legacy paths) ----------
 api_router.include_router(auth_router)
 api_router.include_router(users_router)
 api_router.include_router(role_permissions_router)
