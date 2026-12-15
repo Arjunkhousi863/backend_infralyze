@@ -1,0 +1,41 @@
+-- ============================================================================
+-- Migration 019: chapter_item_tests
+-- Verified against live Supabase on 2026-12-15.
+-- Table ALREADY EXISTS — do NOT recreate it or replace RLS policies.
+-- This file documents the live schema used by the Chapter Item Tests APIs.
+-- ============================================================================
+
+-- Live columns (confirmed):
+--   id uuid PK DEFAULT gen_random_uuid()
+--   chapter_item_id uuid NOT NULL REFERENCES chapter_items(id) ON DELETE CASCADE
+--   test_id uuid NOT NULL REFERENCES tests(id) ON DELETE CASCADE
+--   frequency text NULL
+--   acceptance_criteria text NULL
+--   reference text NULL
+--   remark text NULL
+--   created_at timestamptz NOT NULL DEFAULT now()
+--   group_value text NULL
+--     Material name OR construction operation name for the UI column.
+--   sort_order integer NOT NULL DEFAULT 0
+--   data_version integer NOT NULL DEFAULT 1 CHECK (data_version >= 1)
+--
+-- Unique (confirmed):
+--   (chapter_item_id, test_id, group_value)
+--
+-- Live trigger:
+--   aaa_divert_for_review BEFORE INSERT OR DELETE OR UPDATE
+--     => divert_for_review(
+--          'chapter_item_details.create',
+--          'chapter_item_details.edit',
+--          'chapter_item_details.delete'
+--        )
+--
+-- Live helper:
+--   replace_chapter_item_tests(p_item uuid, p_rows jsonb)
+--     Admin (bypass_review): deletes existing rows for the item, then inserts p_rows.
+--     Maintainer: files a pending change_requests action='replace'.
+--
+-- APIs:
+--   Nested on chapter item responses as `tests`.
+--   CRUD under /api/v1/chapter-items/{item_id}/tests[/admin...]
+--   App reads under /api/v1/user/chapter-items/{item_id}/tests[/grouped]

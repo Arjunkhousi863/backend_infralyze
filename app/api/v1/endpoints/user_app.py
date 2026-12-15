@@ -28,7 +28,8 @@ from app.schemas.billing import (
     VerifyPaymentRequest,
     VerifyPaymentResponse,
 )
-from app.schemas.chapter_items import ChapterItemResponse
+from app.schemas.chapter_item_tests import ChapterItemTestsGroupedResponse
+from app.schemas.chapter_items import ChapterItemResponse, ChapterItemTestResponse
 from app.schemas.chapters import ChapterResponse
 from app.schemas.circular_refs import CircularRefResponse
 from app.schemas.circulars import CircularResponse
@@ -40,6 +41,7 @@ from app.services.acceptance_criteria_service import AcceptanceCriteriaService
 from app.services.analytics_service import AnalyticsService
 from app.services.auth_service import AuthService
 from app.services.billing_service import BillingService
+from app.services.chapter_item_tests_service import ChapterItemTestsService
 from app.services.chapter_items_service import ChapterItemsService
 from app.services.chapters_service import ChaptersService
 from app.services.circular_refs_service import (
@@ -194,8 +196,42 @@ def user_get_chapter_item(
     item_id: UUID,
     user: CurrentUser = Depends(get_current_user),
 ):
-    """Get one chapter item."""
+    """Get one chapter item (includes nested tests)."""
     return ChapterItemsService.get_by_id(str(item_id))
+
+
+@router.get(
+    "/chapter-items/{item_id}/tests",
+    response_model=List[ChapterItemTestResponse],
+)
+def user_list_chapter_item_tests(
+    item_id: UUID,
+    data_version: Optional[int] = Query(default=None, ge=1),
+    group_value: Optional[str] = Query(default=None, min_length=1, max_length=200),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """List quality-control tests for a chapter item."""
+    return ChapterItemTestsService.list_for_item(
+        str(item_id),
+        data_version=data_version,
+        group_value=group_value,
+    )
+
+
+@router.get(
+    "/chapter-items/{item_id}/tests/grouped",
+    response_model=ChapterItemTestsGroupedResponse,
+)
+def user_list_chapter_item_tests_grouped(
+    item_id: UUID,
+    data_version: Optional[int] = Query(default=None, ge=1),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Tests grouped by material / construction-operation (group_value)."""
+    return ChapterItemTestsService.list_grouped(
+        str(item_id),
+        data_version=data_version,
+    )
 
 
 @router.get("/tests", response_model=List[TestResponse])

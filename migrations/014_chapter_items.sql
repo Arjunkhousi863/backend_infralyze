@@ -35,6 +35,10 @@
 -- Incoming FK (confirmed):
 --   chapter_item_tests.chapter_item_id -> chapter_items(id) ON DELETE CASCADE
 --
+-- Chapter Items APIs nest matching chapter_item_tests on each item as `tests`
+-- (joined to tests for test_name / test_type / test_method / test_on / test_material).
+-- When data_version is passed on list/get, linked tests are filtered to that version.
+--
 -- Live triggers (confirmed):
 --   a00_enforce_chapter_item_perms BEFORE INSERT OR UPDATE
 --     => enforce_chapter_item_perms()

@@ -8,8 +8,10 @@ from app.schemas.chapter_items import (
     ChapterItemCreateRequest,
     ChapterItemDeleteResponse,
     ChapterItemResponse,
+    ChapterItemTestResponse,
     ChapterItemUpdateRequest,
 )
+from app.services.chapter_item_tests_service import load_tests_for_items
 
 _ITEM_SELECT = "*, chapters(chapter_number, title)"
 
@@ -53,7 +55,10 @@ def _chapter_fields(row: Dict[str, Any]) -> Dict[str, Optional[str]]:
     }
 
 
-def _to_response(row: Dict[str, Any]) -> ChapterItemResponse:
+def _to_response(
+    row: Dict[str, Any],
+    tests: Optional[List[ChapterItemTestResponse]] = None,
+) -> ChapterItemResponse:
     chapter = _chapter_fields(row)
     added_by = row.get("added_by")
     return ChapterItemResponse(
@@ -78,6 +83,7 @@ def _to_response(row: Dict[str, Any]) -> ChapterItemResponse:
         added_by=str(added_by) if added_by else None,
         added_by_name=_blank_to_none(row.get("added_by_name")),
         created_at=_parse_dt(row["created_at"]),
+        tests=tests or [],
     )
 
 
@@ -213,7 +219,13 @@ class ChapterItemsService:
             rows = query.execute().data or []
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-        return [_to_response(row) for row in rows]
+
+        item_ids = [str(row["id"]) for row in rows]
+        tests_by_item = load_tests_for_items(item_ids, data_version=data_version)
+        return [
+            _to_response(row, tests=tests_by_item.get(str(row["id"]), []))
+            for row in rows
+        ]
 
     @staticmethod
     def get_by_id(item_id: str) -> ChapterItemResponse:
@@ -233,7 +245,12 @@ class ChapterItemsService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Chapter item not found.",
             )
-        return _to_response(res.data)
+        row = res.data
+        tests_by_item = load_tests_for_items(
+            [str(row["id"])],
+            data_version=int(row.get("data_version") or 1),
+        )
+        return _to_response(row, tests=tests_by_item.get(str(row["id"]), []))
 
     @staticmethod
     def create(body: ChapterItemCreateRequest, added_by: str) -> ChapterItemResponse:

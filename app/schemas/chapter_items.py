@@ -147,6 +147,25 @@ class ChapterItemUpdateRequest(BaseModel):
         return self
 
 
+class ChapterItemTestResponse(BaseModel):
+    id: str
+    chapter_item_id: str
+    test_id: str
+    test_name: Optional[str] = None
+    test_type: Optional[str] = None
+    test_method: Optional[str] = None
+    test_on: Optional[str] = None
+    test_material: List[str] = Field(default_factory=list)
+    frequency: Optional[str] = None
+    acceptance_criteria: Optional[str] = None
+    reference: Optional[str] = None
+    remark: Optional[str] = None
+    group_value: Optional[str] = None
+    sort_order: int = 0
+    data_version: int = 1
+    created_at: datetime
+
+
 class ChapterItemResponse(BaseModel):
     id: str
     chapter_id: str
@@ -169,6 +188,7 @@ class ChapterItemResponse(BaseModel):
     added_by: Optional[str] = None
     added_by_name: Optional[str] = None
     created_at: datetime
+    tests: List[ChapterItemTestResponse] = Field(default_factory=list)
 
 
 class ChapterItemDeleteResponse(BaseModel):

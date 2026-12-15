@@ -5,6 +5,7 @@ from app.api.v1.endpoints.analytics import router as analytics_router
 from app.api.v1.endpoints.auth import router as auth_router
 from app.api.v1.endpoints.billing import router as billing_router
 from app.api.v1.endpoints.change_requests import router as change_requests_router
+from app.api.v1.endpoints.chapter_item_tests import router as chapter_item_tests_router
 from app.api.v1.endpoints.chapter_items import router as chapter_items_router
 from app.api.v1.endpoints.chapters import router as chapters_router
 from app.api.v1.endpoints.circular_refs import categories_router, issuers_router
@@ -51,6 +52,8 @@ api_router.include_router(issuers_router)
 api_router.include_router(circulars_router)
 api_router.include_router(project_categories_router)
 api_router.include_router(chapters_router)
+# Register tests routes before chapter_items so /{item_id}/tests wins cleanly.
+api_router.include_router(chapter_item_tests_router)
 api_router.include_router(chapter_items_router)
 api_router.include_router(labs_router)
 api_router.include_router(test_types_router)
