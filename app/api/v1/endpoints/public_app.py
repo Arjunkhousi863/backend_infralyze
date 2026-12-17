@@ -37,6 +37,7 @@ from app.schemas.quiz import (
     QuizSubmitRequest,
 )
 from app.schemas.role_permissions import RolePermissionMatrixResponse
+from app.schemas.test_refs import TestMaterialResponse
 from app.services.auth_service import AuthService
 from app.services.contact_messages_service import ContactMessagesService
 from app.services.feedback_service import FeedbackService
@@ -45,6 +46,7 @@ from app.services.labs_service import LabsService
 from app.services.project_categories_service import ProjectCategoriesService
 from app.services.quiz_service import QuizService
 from app.services.role_permissions_service import RolePermissionsService
+from app.services.test_refs_service import test_materials_service
 
 router = APIRouter(tags=["Public (App)"])
 
@@ -123,6 +125,12 @@ def public_list_important_links():
 def public_list_project_categories():
     """List project categories (SORs)."""
     return ProjectCategoriesService.list_all()
+
+
+@router.get("/test-materials/standard", response_model=List[TestMaterialResponse])
+def public_list_standard_test_materials():
+    """List standard test materials (is_standard=true). No login required."""
+    return test_materials_service.list_all(is_standard=True)
 
 
 @router.get("/labs", response_model=List[LabResponse])

@@ -83,18 +83,18 @@ class TestRefsService:
             return TestMaterialResponse(**payload)
         return TestRefResponse(**payload)
 
-    def list_all(self) -> List[TestRefResponseBody]:
+    def list_all(self, is_standard: Optional[bool] = None) -> List[TestRefResponseBody]:
         admin = get_supabase_admin()
+        query = (
+            admin.table(self.table_name)
+            .select("*")
+            .order("sort_order", desc=False)
+            .order("name", desc=False)
+        )
+        if self.include_is_standard and is_standard is not None:
+            query = query.eq("is_standard", is_standard)
         try:
-            rows = (
-                admin.table(self.table_name)
-                .select("*")
-                .order("sort_order", desc=False)
-                .order("name", desc=False)
-                .execute()
-                .data
-                or []
-            )
+            rows = query.execute().data or []
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
         return [self._to_response(row) for row in rows]

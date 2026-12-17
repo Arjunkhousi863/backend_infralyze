@@ -272,9 +272,15 @@ def user_list_test_types(user: CurrentUser = Depends(get_current_user)):
     return test_types_service.list_all()
 
 
+@router.get("/test-materials/standard", response_model=List[TestMaterialResponse])
+def user_list_standard_test_materials():
+    """Public: standard test materials only (is_standard=true). No login required."""
+    return test_materials_service.list_all(is_standard=True)
+
+
 @router.get("/test-materials", response_model=List[TestMaterialResponse])
 def user_list_test_materials(user: CurrentUser = Depends(get_current_user)):
-    """Test materials for filters."""
+    """Test materials for filters (includes non-standard)."""
     return test_materials_service.list_all()
 
 
