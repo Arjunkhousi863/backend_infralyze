@@ -1,8 +1,9 @@
 """
-Authenticated user APIs for Android / iOS / web app integration.
+User APIs for Android / iOS / web app integration.
 
 Base path: /api/v1/user/...
-Requires Authorization: Bearer <access_token>
+Profile, payments, quiz history and analytics require Authorization: Bearer <access_token>.
+SORs, circulars and payment plan reads work with or without a token.
 Existing resource routes are unchanged; these are the clean app-facing aliases.
 """
 
@@ -11,7 +12,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 
-from app.core.security import CurrentUser, get_current_user
+from app.core.security import CurrentUser, get_current_user, get_optional_current_user
 from app.schemas.acceptance_criteria import AcceptanceCriteriaResponse
 from app.schemas.analytics import PageViewCreateRequest, PageViewResponse
 from app.schemas.auth import (
@@ -33,6 +34,7 @@ from app.schemas.chapter_items import ChapterItemResponse, ChapterItemTestRespon
 from app.schemas.chapters import ChapterResponse
 from app.schemas.circular_refs import CircularRefResponse
 from app.schemas.circulars import CircularResponse
+from app.schemas.project_categories import ProjectCategoryResponse
 from app.schemas.quiz import QuizAttemptSummary, QuizResultResponse
 from app.schemas.role_permissions import MyPermissionsResponse
 from app.schemas.test_refs import TestMaterialResponse, TestRefResponse
@@ -49,6 +51,7 @@ from app.services.circular_refs_service import (
     circular_issuers_service,
 )
 from app.services.circulars_service import CircularsService
+from app.services.project_categories_service import ProjectCategoriesService
 from app.services.quiz_service import QuizService
 from app.services.role_permissions_service import RolePermissionsService
 from app.services.test_refs_service import (
@@ -100,7 +103,7 @@ def user_my_permissions(user: CurrentUser = Depends(get_current_user)):
     return RolePermissionsService.for_profile_role(user.role)
 
 
-# ---------- Content catalog (requires login) ----------
+# ---------- Circulars (login optional) ----------
 
 @router.get("/circulars", response_model=List[CircularResponse])
 def user_list_circulars(
@@ -110,9 +113,9 @@ def user_list_circulars(
     data_version: Optional[int] = Query(default=None, ge=1),
     limit: Optional[int] = Query(default=None, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    user: CurrentUser = Depends(get_current_user),
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
-    """List circulars."""
+    """List circulars. Bearer token optional."""
     return CircularsService.list_all(
         category=category,
         issued_by=issued_by,
@@ -126,22 +129,45 @@ def user_list_circulars(
 @router.get("/circulars/{circular_id}", response_model=CircularResponse)
 def user_get_circular(
     circular_id: UUID,
-    user: CurrentUser = Depends(get_current_user),
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
-    """Get one circular."""
+    """Get one circular. Bearer token optional."""
     return CircularsService.get_by_id(str(circular_id))
 
 
 @router.get("/circular-categories", response_model=List[CircularRefResponse])
-def user_list_circular_categories(user: CurrentUser = Depends(get_current_user)):
-    """Circular categories for filters."""
+def user_list_circular_categories(
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
+):
+    """Circular categories for filters. Bearer token optional."""
     return circular_categories_service.list_all()
 
 
 @router.get("/circular-issuers", response_model=List[CircularRefResponse])
-def user_list_circular_issuers(user: CurrentUser = Depends(get_current_user)):
-    """Circular issuers for filters."""
+def user_list_circular_issuers(
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
+):
+    """Circular issuers for filters. Bearer token optional."""
     return circular_issuers_service.list_all()
+
+
+# ---------- SORs: project categories, chapters, items (login optional) ----------
+
+@router.get("/project-categories", response_model=List[ProjectCategoryResponse])
+def user_list_project_categories(
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
+):
+    """List SOR project categories. Bearer token optional."""
+    return ProjectCategoriesService.list_all()
+
+
+@router.get("/project-categories/{category_id}", response_model=ProjectCategoryResponse)
+def user_get_project_category(
+    category_id: UUID,
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
+):
+    """Get one SOR project category. Bearer token optional."""
+    return ProjectCategoriesService.get_by_id(str(category_id))
 
 
 @router.get("/chapters", response_model=List[ChapterResponse])
@@ -151,9 +177,9 @@ def user_list_chapters(
     search: Optional[str] = Query(default=None, min_length=1, max_length=200),
     limit: Optional[int] = Query(default=None, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    user: CurrentUser = Depends(get_current_user),
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
-    """List chapters."""
+    """List SOR chapters. Bearer token optional."""
     return ChaptersService.list_all(
         project_category_id=str(project_category_id) if project_category_id else None,
         data_version=data_version,
@@ -166,9 +192,9 @@ def user_list_chapters(
 @router.get("/chapters/{chapter_id}", response_model=ChapterResponse)
 def user_get_chapter(
     chapter_id: UUID,
-    user: CurrentUser = Depends(get_current_user),
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
-    """Get one chapter."""
+    """Get one SOR chapter. Bearer token optional."""
     return ChaptersService.get_by_id(str(chapter_id))
 
 
@@ -179,9 +205,9 @@ def user_list_chapter_items(
     search: Optional[str] = Query(default=None, min_length=1, max_length=200),
     limit: Optional[int] = Query(default=None, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    user: CurrentUser = Depends(get_current_user),
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
-    """List chapter items."""
+    """List SOR chapter items (with nested tests). Bearer token optional."""
     return ChapterItemsService.list_all(
         chapter_id=str(chapter_id) if chapter_id else None,
         data_version=data_version,
@@ -194,9 +220,9 @@ def user_list_chapter_items(
 @router.get("/chapter-items/{item_id}", response_model=ChapterItemResponse)
 def user_get_chapter_item(
     item_id: UUID,
-    user: CurrentUser = Depends(get_current_user),
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
-    """Get one chapter item (includes nested tests)."""
+    """Get one SOR chapter item (includes nested tests). Bearer token optional."""
     return ChapterItemsService.get_by_id(str(item_id))
 
 
@@ -208,9 +234,9 @@ def user_list_chapter_item_tests(
     item_id: UUID,
     data_version: Optional[int] = Query(default=None, ge=1),
     group_value: Optional[str] = Query(default=None, min_length=1, max_length=200),
-    user: CurrentUser = Depends(get_current_user),
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
-    """List quality-control tests for a chapter item."""
+    """List quality-control tests for a chapter item. Bearer token optional."""
     return ChapterItemTestsService.list_for_item(
         str(item_id),
         data_version=data_version,
@@ -225,14 +251,16 @@ def user_list_chapter_item_tests(
 def user_list_chapter_item_tests_grouped(
     item_id: UUID,
     data_version: Optional[int] = Query(default=None, ge=1),
-    user: CurrentUser = Depends(get_current_user),
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
-    """Tests grouped by material / construction-operation (group_value)."""
+    """Tests grouped by material / construction-operation. Bearer token optional."""
     return ChapterItemTestsService.list_grouped(
         str(item_id),
         data_version=data_version,
     )
 
+
+# ---------- Tests catalog (requires login) ----------
 
 @router.get("/tests", response_model=List[TestResponse])
 def user_list_tests(
@@ -327,11 +355,15 @@ def user_get_acceptance_criteria(
 @router.get("/billing/plans", response_model=List[PlanResponse])
 def user_list_plans(
     project_category_id: Optional[str] = Query(default=None),
-    user: CurrentUser = Depends(get_current_user),
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
-    """Active plans with eligibility flags for the current user."""
+    """
+    Active payment plans. Bearer token optional.
+    With a token, user_eligible and already_owned are filled for that user.
+    Without a token, user_eligible is null and already_owned is false.
+    """
     return BillingService.list_plans(
-        user_id=user.id,
+        user_id=user.id if user else None,
         project_category_id=project_category_id,
         include_inactive=False,
     )
