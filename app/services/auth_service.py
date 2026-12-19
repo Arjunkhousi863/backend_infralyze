@@ -5,7 +5,12 @@ from standardwebhooks.webhooks import Webhook, WebhookVerificationError
 
 from app.core.config import get_settings
 from app.core.security import verify_supabase_jwt
-from app.core.supabase import get_supabase_admin, get_supabase_anon, get_supabase_user_client
+from app.core.supabase import (
+    get_supabase_admin,
+    get_supabase_anon,
+    get_supabase_anon_implicit,
+    get_supabase_user_client,
+)
 from app.schemas.auth import (
     AuthTokenResponse,
     EmailLoginRequest,
@@ -352,8 +357,8 @@ class AuthService:
     @staticmethod
     def get_google_oauth_url(redirect_to: Optional[str] = None) -> GoogleOAuthUrlResponse:
         settings = get_settings()
-        target_redirect = redirect_to or f"{settings.FRONTEND_URL.rstrip('/')}/auth/callback"
-        anon = get_supabase_anon()
+        target_redirect = redirect_to or f"{settings.FRONTEND_URL.rstrip('/')}/auth/google/callback"
+        anon = get_supabase_anon_implicit()
         try:
             res = anon.auth.sign_in_with_oauth(
                 {
@@ -382,7 +387,10 @@ class AuthService:
             except Exception as exc:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Failed to exchange Google OAuth code: {exc}",
+                    detail=(
+                        f"Failed to exchange Google OAuth code: {exc}. "
+                        "Send access_token/refresh_token from the redirect URL hash instead."
+                    ),
                 )
             auth_user = res.user
             session = res.session
