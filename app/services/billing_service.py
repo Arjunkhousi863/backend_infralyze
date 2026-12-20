@@ -76,6 +76,7 @@ def _to_plan_response(
         currency=row.get("currency", "INR"),
         duration_days=int(row["duration_days"]),
         is_active=bool(row.get("is_active", True)),
+        is_default=bool(row.get("is_default", False)),
         is_upgrade_plan=row.get("requires_version") is not None,
         user_eligible=user_eligible,
         already_owned=already_owned,
@@ -99,7 +100,70 @@ def _active_versions_map(user_id: str) -> Dict[str, Set[int]]:
     for row in res.data or []:
         key = str(row["project_category_id"]) if row.get("project_category_id") else "global"
         versions_by_cat.setdefault(key, set()).update(row.get("unlocked_versions") or [])
+
+    # The default plan is global (project_category_id IS NULL) and unlocks v1
+    # for every category, so merge those versions into each category key.
+    global_versions = versions_by_cat.get("global", set())
+    if global_versions:
+        cats = admin.table("project_categories").select("id").execute()
+        for cat in cats.data or []:
+            versions_by_cat.setdefault(str(cat["id"]), set()).update(global_versions)
     return versions_by_cat
+
+
+def _owned_versions(owned_map: Dict[str, Set[int]], cat_key: str) -> Set[int]:
+    return set(owned_map.get(cat_key, set())) | set(owned_map.get("global", set()))
+
+
+def ensure_default_plan_entitlement(user_id: str) -> None:
+    """Grant the free default v1 plan if the user does not already have it."""
+    admin = get_supabase_admin()
+    try:
+        plan_res = (
+            admin.table("plans")
+            .select("*")
+            .eq("is_default", True)
+            .eq("is_active", True)
+            .limit(1)
+            .execute()
+        )
+    except Exception:
+        return
+    plan = (plan_res.data or [None])[0]
+    if not plan:
+        return
+
+    now = datetime.now(timezone.utc)
+    existing = (
+        admin.table("user_entitlements")
+        .select("id")
+        .eq("user_id", user_id)
+        .eq("plan_id", plan["id"])
+        .eq("status", "active")
+        .gt("expires_at", now.isoformat())
+        .limit(1)
+        .execute()
+    )
+    if existing.data:
+        return
+
+    expires_at = now + timedelta(days=int(plan["duration_days"]))
+    try:
+        admin.table("user_entitlements").insert(
+            {
+                "user_id": user_id,
+                "plan_id": plan["id"],
+                "payment_id": None,
+                "project_category_id": plan.get("project_category_id"),
+                "unlocked_versions": plan.get("unlocks_versions") or [1],
+                "starts_at": now.isoformat(),
+                "expires_at": expires_at.isoformat(),
+                "status": "active",
+            }
+        ).execute()
+    except Exception:
+        # Unique/race with the DB trigger is fine; access checks re-read entitlements.
+        return
 
 
 def _activate_payment_and_grant_entitlement(
@@ -173,6 +237,14 @@ class BillingService:
         updates = body.model_dump(exclude_none=True)
         if not updates:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No fields to update.")
+        existing = admin.table("plans").select("id, is_default").eq("id", plan_id).maybe_single().execute()
+        if not existing.data:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan not found.")
+        if existing.data.get("is_default") and updates.get("is_active") is False:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The default v1 plan cannot be deactivated.",
+            )
         updates["updated_at"] = datetime.now(timezone.utc).isoformat()
         res = admin.table("plans").update(updates).eq("id", plan_id).execute()
         if not res.data:
@@ -182,9 +254,14 @@ class BillingService:
     @staticmethod
     def delete_plan(plan_id: str) -> PlanDeleteResponse:
         admin = get_supabase_admin()
-        existing = admin.table("plans").select("id").eq("id", plan_id).maybe_single().execute()
+        existing = admin.table("plans").select("id, is_default").eq("id", plan_id).maybe_single().execute()
         if not existing.data:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan not found.")
+        if existing.data.get("is_default"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The default v1 plan cannot be deleted.",
+            )
 
         payments = (
             admin.table("payments").select("id").eq("plan_id", plan_id).limit(1).execute()
@@ -232,20 +309,28 @@ class BillingService:
         if not include_inactive:
             q = q.eq("is_active", True)
         if project_category_id:
-            q = q.eq("project_category_id", project_category_id)
+            # Include the global default plan alongside category-scoped plans.
+            q = q.or_(
+                f"project_category_id.eq.{project_category_id},project_category_id.is.null"
+            )
         rows = q.execute().data or []
 
+        if user_id:
+            ensure_default_plan_entitlement(user_id)
         owned_map = _active_versions_map(user_id) if user_id else {}
         result: List[PlanResponse] = []
         for row in rows:
             cat_key = str(row["project_category_id"]) if row.get("project_category_id") else "global"
-            owned_versions = owned_map.get(cat_key, set())
+            owned_versions = _owned_versions(owned_map, cat_key)
             unlocks = set(row.get("unlocks_versions") or [])
             req_ver = row.get("requires_version")
 
             already_owned = bool(user_id and unlocks.issubset(owned_versions))
             if user_id is None:
                 eligible = None
+            elif row.get("is_default"):
+                eligible = True
+                already_owned = True
             elif already_owned:
                 eligible = False
             elif req_ver is not None:
@@ -265,9 +350,15 @@ class BillingService:
         plan = plan_res.data
         if not plan or not plan.get("is_active"):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Active plan not found.")
+        if plan.get("is_default") or int(plan.get("price_paise") or 0) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="The default v1 plan is already included for every user.",
+            )
 
+        ensure_default_plan_entitlement(user_id)
         cat_key = str(plan["project_category_id"]) if plan.get("project_category_id") else "global"
-        owned_versions = _active_versions_map(user_id).get(cat_key, set())
+        owned_versions = _owned_versions(_active_versions_map(user_id), cat_key)
         unlocks = set(plan["unlocks_versions"])
 
         if unlocks.issubset(owned_versions):
@@ -441,6 +532,7 @@ class BillingService:
 
     @staticmethod
     def get_user_access_summary(user_id: str, role: str) -> UserAccessSummaryResponse:
+        ensure_default_plan_entitlement(user_id)
         admin = get_supabase_admin()
         res = (
             admin.table("user_entitlements")
@@ -469,6 +561,7 @@ class BillingService:
         """Helper for content endpoints to gate data_version access."""
         if role in ("admin", "maintainer"):
             return True
+        ensure_default_plan_entitlement(user_id)
         active_map = _active_versions_map(user_id)
         key = project_category_id or "global"
-        return data_version in active_map.get(key, set())
+        return data_version in _owned_versions(active_map, key)

@@ -65,6 +65,7 @@ class PlanResponse(BaseModel):
     currency: str
     duration_days: int
     is_active: bool
+    is_default: bool = False
     is_upgrade_plan: bool
     user_eligible: Optional[bool] = None
     already_owned: Optional[bool] = None

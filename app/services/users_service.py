@@ -5,6 +5,7 @@ from fastapi import HTTPException, status
 from supabase_auth.errors import AuthApiError
 
 from app.core.supabase import get_supabase_admin
+from app.services.billing_service import ensure_default_plan_entitlement
 from app.schemas.users import (
     AdminUserCreateRequest,
     AdminUserDeleteResponse,
@@ -241,6 +242,7 @@ class UsersService:
                 admin.table("profiles").insert(profile_updates).execute()
             elif profile_updates:
                 admin.table("profiles").update(profile_updates).eq("id", user_id).execute()
+            ensure_default_plan_entitlement(user_id)
         except Exception as exc:
             try:
                 admin.auth.admin.delete_user(user_id)

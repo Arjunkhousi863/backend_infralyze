@@ -140,9 +140,11 @@ Base prefix: `/api/v1`
 ### A. Database Changes (Run Once in Supabase SQL Editor)
 1. Open **Supabase Dashboard → SQL Editor → New Query**.
 2. Copy and run **`migrations/001_plans_payments_entitlements.sql`**.
-3. What this safe, additive migration does:
+3. Copy and run **`migrations/020_default_v1_plan.sql`**.
+4. What these safe, additive migrations do:
    - Adds `data_version integer NOT NULL DEFAULT 1` to `chapters`, `chapter_items`, `chapter_item_tests`, `tests`, `circulars`, `codes`, and `acceptance_criteria` (all existing rows automatically become **v1**).
    - Creates `public.plans`, `public.payments`, and `public.user_entitlements` with Row Level Security enabled.
+   - Inserts the free **Default Plan** (`code = default_v1`, `unlocks_versions = [1]`) and grants it to every user so v1 APIs are available immediately. New signups receive the same plan automatically.
 
 ### B. Razorpay Setup
 1. Log in to **Razorpay Dashboard** (start in **Test Mode**).
@@ -161,7 +163,7 @@ Base prefix: `/api/v1`
 | `PATCH` | `/api/v1/billing/admin/plans/{plan_id}` | Admin JWT | Update price, duration, versions, or active status. |
 | `GET` | `/api/v1/billing/admin/plans` | Admin JWT | List all plans (including inactive). |
 | `DELETE` | `/api/v1/billing/admin/plans/{plan_id}` | Admin JWT | Delete a plan with no payment or entitlement history. Plans that were purchased must be deactivated with `PATCH` (`is_active=false`) instead. |
-| `GET` | `/api/v1/billing/plans` | Bearer JWT | List active plans with `user_eligible` and `already_owned` flags for the logged-in user. |
+| `GET` | `/api/v1/billing/plans` | Bearer JWT | List active plans with `user_eligible` and `already_owned` flags for the logged-in user. Every user already owns the default v1 plan. |
 | `POST` | `/api/v1/billing/payments/create-order` | Bearer JWT | Create a Razorpay order for an eligible plan/upgrade. |
 | `POST` | `/api/v1/billing/payments/verify` | Bearer JWT | Verify Razorpay Checkout signature and unlock time-based access. |
 | `POST` | `/api/v1/billing/payments/webhook` | Razorpay Webhook | Server-to-server backup for `payment.captured`, `payment.failed`, and `refund.processed`. |

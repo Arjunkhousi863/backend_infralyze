@@ -29,6 +29,7 @@ from app.schemas.auth import (
     UpdateProfileRequest,
     UserProfileResponse,
 )
+from app.services.billing_service import ensure_default_plan_entitlement
 from app.services.whatsapp_service import WhatsAppService
 
 
@@ -146,6 +147,7 @@ def _sync_profile_from_auth_user(auth_user: Any) -> Dict[str, Any]:
         }
         ins = admin.table("profiles").insert(insert_data).execute()
         profile = ins.data[0] if ins.data else insert_data
+        ensure_default_plan_entitlement(user_id)
         return profile
 
     updates: Dict[str, Any] = {}
@@ -165,6 +167,7 @@ def _sync_profile_from_auth_user(auth_user: Any) -> Dict[str, Any]:
         if upd.data:
             profile = upd.data[0]
 
+    ensure_default_plan_entitlement(user_id)
     return profile
 
 
