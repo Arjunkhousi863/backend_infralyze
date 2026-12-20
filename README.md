@@ -160,6 +160,7 @@ Base prefix: `/api/v1`
 | `POST` | `/api/v1/billing/admin/plans` | Admin JWT | Create a time-based plan (`duration_days`, `project_category_id`, `unlocks_versions`, optional `requires_version` for upgrades). |
 | `PATCH` | `/api/v1/billing/admin/plans/{plan_id}` | Admin JWT | Update price, duration, versions, or active status. |
 | `GET` | `/api/v1/billing/admin/plans` | Admin JWT | List all plans (including inactive). |
+| `DELETE` | `/api/v1/billing/admin/plans/{plan_id}` | Admin JWT | Delete a plan with no payment or entitlement history. Plans that were purchased must be deactivated with `PATCH` (`is_active=false`) instead. |
 | `GET` | `/api/v1/billing/plans` | Bearer JWT | List active plans with `user_eligible` and `already_owned` flags for the logged-in user. |
 | `POST` | `/api/v1/billing/payments/create-order` | Bearer JWT | Create a Razorpay order for an eligible plan/upgrade. |
 | `POST` | `/api/v1/billing/payments/verify` | Bearer JWT | Verify Razorpay Checkout signature and unlock time-based access. |

@@ -14,6 +14,7 @@ from app.schemas.billing import (
     CreateOrderResponse,
     EntitlementResponse,
     PlanCreateRequest,
+    PlanDeleteResponse,
     PlanResponse,
     PlanUpdateRequest,
     UserAccessSummaryResponse,
@@ -177,6 +178,48 @@ class BillingService:
         if not res.data:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan not found.")
         return _to_plan_response(res.data[0])
+
+    @staticmethod
+    def delete_plan(plan_id: str) -> PlanDeleteResponse:
+        admin = get_supabase_admin()
+        existing = admin.table("plans").select("id").eq("id", plan_id).maybe_single().execute()
+        if not existing.data:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan not found.")
+
+        payments = (
+            admin.table("payments").select("id").eq("plan_id", plan_id).limit(1).execute()
+        )
+        entitlements = (
+            admin.table("user_entitlements").select("id").eq("plan_id", plan_id).limit(1).execute()
+        )
+        if payments.data or entitlements.data:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "This plan has payment or entitlement history and cannot be deleted. "
+                    "Deactivate it instead with PATCH /api/v1/billing/admin/plans/{plan_id} "
+                    "and is_active=false."
+                ),
+            )
+
+        try:
+            res = admin.table("plans").delete().eq("id", plan_id).execute()
+        except Exception as exc:
+            detail = str(exc)
+            if "foreign key" in detail.lower() or "23503" in detail:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        "This plan has payment or entitlement history and cannot be deleted. "
+                        "Deactivate it instead with PATCH /api/v1/billing/admin/plans/{plan_id} "
+                        "and is_active=false."
+                    ),
+                )
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+
+        if not res.data:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan not found.")
+        return PlanDeleteResponse(message="Plan deleted.", id=plan_id)
 
     @staticmethod
     def list_plans(

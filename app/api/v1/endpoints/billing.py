@@ -7,6 +7,7 @@ from app.schemas.billing import (
     CreateOrderRequest,
     CreateOrderResponse,
     PlanCreateRequest,
+    PlanDeleteResponse,
     PlanResponse,
     PlanUpdateRequest,
     UserAccessSummaryResponse,
@@ -48,6 +49,18 @@ def admin_list_all_plans(
     return BillingService.list_plans(
         user_id=None, project_category_id=project_category_id, include_inactive=True
     )
+
+
+@router.delete("/admin/plans/{plan_id}", response_model=PlanDeleteResponse)
+def admin_delete_plan(
+    plan_id: str,
+    admin_user: CurrentUser = Depends(require_role("admin")),
+):
+    """
+    Admin-only: delete a billing plan.
+    Plans with payment or entitlement history cannot be deleted; deactivate them instead.
+    """
+    return BillingService.delete_plan(plan_id)
 
 
 # ---------- 2. User Plan Discovery ----------

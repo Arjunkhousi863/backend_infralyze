@@ -71,6 +71,11 @@ class PlanResponse(BaseModel):
     created_at: Optional[datetime] = None
 
 
+class PlanDeleteResponse(BaseModel):
+    message: str
+    id: str
+
+
 # ---------- Razorpay Order & Verification ----------
 
 class CreateOrderRequest(BaseModel):
