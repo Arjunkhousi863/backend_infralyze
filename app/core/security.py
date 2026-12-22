@@ -10,6 +10,11 @@ from app.core.supabase import get_supabase_admin
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
+SESSION_REPLACED_CODE = "SESSION_REPLACED"
+SESSION_REPLACED_MESSAGE = (
+    "You were logged out because this account was signed in on another device."
+)
+
 _jwks_client: Optional[PyJWKClient] = None
 
 
@@ -56,6 +61,32 @@ def verify_supabase_jwt(token: str) -> Dict[str, Any]:
         )
 
 
+def session_replaced_exception() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail={
+            "code": SESSION_REPLACED_CODE,
+            "message": SESSION_REPLACED_MESSAGE,
+        },
+        headers={"X-Auth-Error": SESSION_REPLACED_CODE},
+    )
+
+
+def enforce_active_session(claims: Dict[str, Any], profile: Dict[str, Any]) -> None:
+    """Reject tokens that are not the user's current single-device session.
+
+    If active_session_id is still NULL (user has not logged in since this
+    feature was deployed), existing tokens continue to work until the next
+    login or refresh binds a session.
+    """
+    active_session_id = profile.get("active_session_id")
+    if not active_session_id:
+        return
+    token_session_id = claims.get("session_id")
+    if not token_session_id or str(token_session_id) != str(active_session_id):
+        raise session_replaced_exception()
+
+
 class CurrentUser:
     def __init__(
         self,
@@ -95,6 +126,7 @@ def get_current_user(
     admin = get_supabase_admin()
     res = admin.table("profiles").select("*").eq("id", user_id).maybe_single().execute()
     profile = res.data or {"id": user_id, "role": "consumer"}
+    enforce_active_session(claims, profile)
     return CurrentUser(user_id=user_id, access_token=token, claims=claims, profile=profile)
 
 

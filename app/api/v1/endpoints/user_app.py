@@ -85,7 +85,7 @@ def user_update_me(
 @router.post("/logout", response_model=MessageResponse)
 def user_logout(user: CurrentUser = Depends(get_current_user)):
     """Sign out current session."""
-    return AuthService.logout(user.access_token)
+    return AuthService.logout(user.id, user.access_token)
 
 
 @router.get("/me/login-history", response_model=LoginHistoryResponse)

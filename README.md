@@ -11,6 +11,7 @@ FastAPI backend for **Infralyze**, built on top of the existing Supabase Postgre
 3. **One login method per account** — A user registers with one method (`email`, `google`, or `phone`) and must sign in with that same method. Duplicate signups across methods are rejected.
 4. **Last login tracking** — Every successful login is recorded in `public.login_events` (`user_id`, `method`, `user_agent`, `created_at`). Login responses and `GET /api/v1/auth/me` return both Supabase's `last_sign_in_at` and the latest `login_events` entry.
 5. **No destructive database changes** — Uses your existing `auth.users`, `public.profiles`, `public.login_events`, and RLS policies as-is.
+6. **Single-device login** — A user can stay signed in on only one device. A new login stores that session in `profiles.active_session_id`, signs out other refresh tokens, and rejects the previous device with `401` + `code: SESSION_REPLACED`.
 
 ---
 
@@ -127,11 +128,26 @@ Base prefix: `/api/v1`
 ### Session, Profile & Last Login
 | Method | Endpoint | Auth | Description |
 |---|---|---|---|
-| `POST` | `/api/v1/auth/refresh` | Public | Refresh an expired access token using `refresh_token`. |
-| `POST` | `/api/v1/auth/logout` | Bearer JWT | Sign out current session. |
+| `POST` | `/api/v1/auth/refresh` | Public | Refresh an expired access token using `refresh_token`. Fails with `SESSION_REPLACED` if this session is no longer the active device. |
+| `POST` | `/api/v1/auth/logout` | Bearer JWT | Sign out current session and clear `profiles.active_session_id`. |
 | `GET` | `/api/v1/auth/me` | Bearer JWT | Returns current user's profile, `login_method`, and `last_login` (`last_sign_in_at`, `last_event_at`, `method`, `user_agent`). |
 | `PATCH` | `/api/v1/auth/me` | Bearer JWT | Update `first_name`, `last_name`, `mobile`, or `avatar_path` (respects RLS & role escalation trigger). |
 | `GET` | `/api/v1/auth/me/login-history` | Bearer JWT | Returns `last_sign_in_at` and recent rows from `public.login_events`. |
+
+### Single-device login
+1. Run **`migrations/022_single_device_session.sql`** once in the Supabase SQL Editor.
+2. Any successful login (email, Google, phone OTP, or register-with-session) becomes the only active session.
+3. The previous device's next API call returns HTTP `401` with:
+   ```json
+   {
+     "detail": {
+       "code": "SESSION_REPLACED",
+       "message": "You were logged out because this account was signed in on another device."
+     }
+   }
+   ```
+   Response header: `X-Auth-Error: SESSION_REPLACED`.
+4. Clients must clear stored tokens on that error and send the user to the login screen. Do **not** call `/auth/refresh` after `SESSION_REPLACED`.
 
 ---
 

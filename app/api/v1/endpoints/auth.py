@@ -104,7 +104,7 @@ def refresh_token(body: RefreshTokenRequest):
 @router.post("/logout", response_model=MessageResponse)
 def logout(user: CurrentUser = Depends(get_current_user)):
     """Sign out the current user session."""
-    return AuthService.logout(user.access_token)
+    return AuthService.logout(user.id, user.access_token)
 
 
 @router.get("/me", response_model=UserProfileResponse)

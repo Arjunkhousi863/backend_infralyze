@@ -4,7 +4,7 @@ from fastapi import HTTPException, status
 from standardwebhooks.webhooks import Webhook, WebhookVerificationError
 
 from app.core.config import get_settings
-from app.core.security import verify_supabase_jwt
+from app.core.security import session_replaced_exception, verify_supabase_jwt
 from app.core.supabase import (
     get_supabase_admin,
     get_supabase_anon,
@@ -229,14 +229,72 @@ def _build_user_profile_response(auth_user: Any, profile: Dict[str, Any]) -> Use
     )
 
 
+def _session_id_from_access_token(access_token: Optional[str]) -> Optional[str]:
+    if not access_token:
+        return None
+    try:
+        claims = verify_supabase_jwt(access_token)
+    except HTTPException:
+        return None
+    session_id = claims.get("session_id")
+    return str(session_id) if session_id else None
+
+
+def _set_active_session(user_id: str, session_id: Optional[str]) -> None:
+    admin = get_supabase_admin()
+    admin.table("profiles").update({"active_session_id": session_id}).eq("id", user_id).execute()
+
+
+def _revoke_other_sessions(access_token: str) -> None:
+    """Invalidate refresh tokens for every session except the current one."""
+    admin = get_supabase_admin()
+    try:
+        admin.auth.admin.sign_out(access_token, "others")
+    except Exception:
+        # Request-time session_id checks still kick the previous device.
+        pass
+
+
+def _activate_new_device_session(user_id: str, access_token: Optional[str]) -> None:
+    session_id = _session_id_from_access_token(access_token)
+    if session_id:
+        _set_active_session(user_id, session_id)
+    if access_token:
+        _revoke_other_sessions(access_token)
+
+
+def _assert_refresh_keeps_active_session(user_id: str, access_token: Optional[str]) -> None:
+    session_id = _session_id_from_access_token(access_token)
+    admin = get_supabase_admin()
+    res = (
+        admin.table("profiles")
+        .select("active_session_id")
+        .eq("id", user_id)
+        .maybe_single()
+        .execute()
+    )
+    active_session_id = (res.data or {}).get("active_session_id")
+    if active_session_id and (not session_id or str(active_session_id) != str(session_id)):
+        raise session_replaced_exception()
+    if not active_session_id and session_id:
+        _set_active_session(user_id, session_id)
+
+
 def _build_auth_token_response(
     auth_user: Any,
     session: Any,
     method: str,
     user_agent: Optional[str],
     record_event: bool = True,
+    new_login: bool = True,
 ) -> AuthTokenResponse:
     profile = _sync_profile_from_auth_user(auth_user)
+    access_token = getattr(session, "access_token", None) if session else None
+    if session is not None:
+        if new_login:
+            _activate_new_device_session(str(auth_user.id), access_token)
+        else:
+            _assert_refresh_keeps_active_session(str(auth_user.id), access_token)
     if record_event and session is not None:
         _record_login_event(str(auth_user.id), method=method, user_agent=user_agent)
 
@@ -624,13 +682,30 @@ class AuthService:
             method=_login_event_method(_extract_user_provider(res.user)),
             user_agent=None,
             record_event=False,
+            new_login=False,
         )
 
     @staticmethod
-    def logout(access_token: str) -> MessageResponse:
-        user_client = get_supabase_user_client(access_token)
+    def logout(user_id: str, access_token: str) -> MessageResponse:
+        session_id = _session_id_from_access_token(access_token)
+        admin = get_supabase_admin()
         try:
-            user_client.auth.sign_out()
+            res = (
+                admin.table("profiles")
+                .select("active_session_id")
+                .eq("id", user_id)
+                .maybe_single()
+                .execute()
+            )
+            active_session_id = (res.data or {}).get("active_session_id")
+            if active_session_id is None or (
+                session_id and str(active_session_id) == str(session_id)
+            ):
+                _set_active_session(user_id, None)
+        except Exception:
+            pass
+        try:
+            admin.auth.admin.sign_out(access_token, "local")
         except Exception:
             pass
         return MessageResponse(message="Logged out successfully.")
