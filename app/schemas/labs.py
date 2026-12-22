@@ -1,7 +1,8 @@
 from datetime import datetime
-from typing import Literal, Optional
+from typing import List, Literal, Optional
+from uuid import UUID
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 LabType = Literal["private", "government"]
 
@@ -120,8 +121,20 @@ class LabResponse(BaseModel):
     map_url: Optional[str] = None
     uploaded_by: str
     created_at: datetime
+    sort_order: int = 0
 
 
 class LabDeleteResponse(BaseModel):
     message: str
     id: str
+
+
+class LabReorderRequest(BaseModel):
+    lab_ids: List[UUID] = Field(..., min_length=1)
+
+    @model_validator(mode="after")
+    def unique_ids(self) -> "LabReorderRequest":
+        ids = [str(lab_id) for lab_id in self.lab_ids]
+        if len(ids) != len(set(ids)):
+            raise ValueError("lab_ids must not contain duplicates")
+        return self

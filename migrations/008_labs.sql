@@ -19,6 +19,9 @@
 --   uploaded_by uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE
 --   created_at timestamptz NOT NULL DEFAULT now()
 --   map_url text NULL CHECK (map_url IS NULL OR map_url ~* '^https?://')
+--   sort_order integer NOT NULL DEFAULT 0
+--     Admin-controlled display order. Lower values appear first.
+--     See migration 021_labs_sort_order.sql.
 --
 -- Live trigger (confirmed):
 --   aaa_divert_for_review BEFORE INSERT OR DELETE OR UPDATE

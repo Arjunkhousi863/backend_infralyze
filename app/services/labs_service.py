@@ -12,6 +12,7 @@ from app.core.supabase import get_supabase_admin
 from app.schemas.labs import (
     LabCreateRequest,
     LabDeleteResponse,
+    LabReorderRequest,
     LabResponse,
     LabUpdateRequest,
 )
@@ -74,7 +75,23 @@ def _to_lab_response(row: Dict[str, Any]) -> LabResponse:
         map_url=row.get("map_url"),
         uploaded_by=str(row["uploaded_by"]),
         created_at=_parse_dt(row["created_at"]),
+        sort_order=int(row.get("sort_order") or 0),
     )
+
+
+def _next_sort_order(admin) -> int:
+    rows = (
+        admin.table("labs")
+        .select("sort_order")
+        .order("sort_order", desc=True)
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    if not rows:
+        return 0
+    return int(rows[0].get("sort_order") or 0) + 1
 
 
 async def _upload_logo(file: UploadFile, uploader_id: str) -> str:
@@ -138,7 +155,12 @@ class LabsService:
         offset: int = 0,
     ) -> List[LabResponse]:
         admin = get_supabase_admin()
-        query = admin.table("labs").select("*").order("created_at", desc=True)
+        query = (
+            admin.table("labs")
+            .select("*")
+            .order("sort_order", desc=False)
+            .order("created_at", desc=True)
+        )
         if lab_type:
             query = query.eq("lab_type", lab_type)
         if search:
@@ -183,6 +205,7 @@ class LabsService:
 
         admin = get_supabase_admin()
         try:
+            payload["sort_order"] = _next_sort_order(admin)
             res = admin.table("labs").insert(payload).execute()
         except Exception as exc:
             if logo_path:
@@ -258,3 +281,38 @@ class LabsService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lab not found.")
         _delete_logo(existing.logo_path)
         return LabDeleteResponse(message="Lab deleted.", id=lab_id)
+
+    @staticmethod
+    def reorder(body: LabReorderRequest) -> List[LabResponse]:
+        admin = get_supabase_admin()
+        requested_ids = [str(lab_id) for lab_id in body.lab_ids]
+
+        try:
+            existing_rows = admin.table("labs").select("id").execute().data or []
+        except Exception as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+        existing_ids = {str(row["id"]) for row in existing_rows}
+        requested_set = set(requested_ids)
+
+        missing = [lab_id for lab_id in requested_ids if lab_id not in existing_ids]
+        if missing:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Lab not found: {missing[0]}",
+            )
+
+        omitted = existing_ids - requested_set
+        if omitted:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Send every lab id in the new display order.",
+            )
+
+        try:
+            for index, lab_id in enumerate(requested_ids):
+                admin.table("labs").update({"sort_order": index}).eq("id", lab_id).execute()
+        except Exception as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+        return LabsService.list_all()

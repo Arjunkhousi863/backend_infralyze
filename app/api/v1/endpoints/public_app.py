@@ -140,7 +140,7 @@ def public_list_labs(
     limit: Optional[int] = Query(default=None, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ):
-    """List labs."""
+    """List labs by admin sort_order."""
     return LabsService.list_all(
         lab_type=lab_type,
         search=search,

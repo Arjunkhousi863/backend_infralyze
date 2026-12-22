@@ -7,6 +7,7 @@ from app.core.security import CurrentUser, require_role
 from app.schemas.labs import (
     LabCreateRequest,
     LabDeleteResponse,
+    LabReorderRequest,
     LabResponse,
     LabType,
     LabUpdateRequest,
@@ -26,13 +27,25 @@ def admin_list_labs(
     offset: int = Query(default=0, ge=0),
     admin_user: CurrentUser = Depends(require_role("admin")),
 ):
-    """Admin-only: list labs newest first."""
+    """Admin-only: list labs by admin sort_order."""
     return LabsService.list_all(
         lab_type=lab_type,
         search=search,
         limit=limit,
         offset=offset,
     )
+
+
+@router.put("/admin/reorder", response_model=List[LabResponse])
+def admin_reorder_labs(
+    body: LabReorderRequest,
+    admin_user: CurrentUser = Depends(require_role("admin")),
+):
+    """
+    Admin-only: save the display order of labs.
+    Send every lab id in the new order. The first id becomes sort_order 0.
+    """
+    return LabsService.reorder(body)
 
 
 @router.get("/admin/{lab_id}", response_model=LabResponse)
@@ -135,7 +148,7 @@ def list_labs(
     limit: Optional[int] = Query(default=None, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ):
-    """Public: list labs newest first. Filter by lab_type or name search."""
+    """Public: list labs by admin sort_order. Filter by lab_type or name search."""
     return LabsService.list_all(
         lab_type=lab_type,
         search=search,
