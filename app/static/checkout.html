@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Infralyze Plan Checkout</title>
+  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+  <style>
+    :root { color-scheme: light; }
+    body { font-family: Segoe UI, sans-serif; margin: 0; background: #f4f6f8; color: #1b2430; }
+    main { max-width: 760px; margin: 32px auto; padding: 0 16px 48px; }
+    h1 { margin-bottom: 8px; }
+    .card { background: #fff; border-radius: 12px; padding: 20px; margin-top: 16px; box-shadow: 0 8px 24px rgba(16, 24, 40, 0.08); }
+    label { display: block; font-weight: 600; margin: 12px 0 6px; }
+    input, select, button { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid #cfd6de; font-size: 15px; }
+    button { background: #0b6bcb; color: #fff; border: 0; cursor: pointer; font-weight: 600; margin-top: 16px; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .muted { color: #5b6775; }
+    .plan { border: 1px solid #e3e8ee; border-radius: 10px; padding: 12px; margin-top: 10px; }
+    .plan strong { display: block; }
+    .ok { color: #0f7b3a; }
+    .err { color: #b42318; }
+    pre { white-space: pre-wrap; background: #f8fafc; padding: 12px; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Buy an Infralyze plan</h1>
+    <p class="muted">Razorpay Standard Checkout. The key secret stays on the server.</p>
+
+    <section class="card">
+      <label for="token">Access token</label>
+      <input id="token" type="password" placeholder="Paste Bearer access_token from login" />
+      <button id="loadPlans" type="button">Load plans</button>
+      <p id="status" class="muted"></p>
+    </section>
+
+    <section class="card">
+      <h2>Available plans</h2>
+      <div id="plans" class="muted">Load plans after pasting your access token.</div>
+    </section>
+
+    <section class="card">
+      <h2>Result</h2>
+      <pre id="result">No payment yet.</pre>
+    </section>
+  </main>
+
+  <script>
+    const api = "/api/v1/user";
+    const statusEl = document.getElementById("status");
+    const plansEl = document.getElementById("plans");
+    const resultEl = document.getElementById("result");
+
+    function token() {
+      return document.getElementById("token").value.trim();
+    }
+
+    function authHeaders() {
+      return {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + token(),
+      };
+    }
+
+    function setStatus(message, kind) {
+      statusEl.textContent = message;
+      statusEl.className = kind || "muted";
+    }
+
+    async function apiJson(path, options) {
+      const response = await fetch(api + path, options);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = data.detail;
+        const message = typeof detail === "string" ? detail : JSON.stringify(detail || data);
+        throw new Error(message || ("Request failed: " + response.status));
+      }
+      return data;
+    }
+
+    async function markFailed(orderId, reason) {
+      if (!orderId) return;
+      try {
+        await apiJson("/billing/payments/failed", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({ razorpay_order_id: orderId, reason }),
+        });
+      } catch (err) {
+        console.warn(err);
+      }
+    }
+
+    async function startCheckout(plan) {
+      if (!token()) {
+        setStatus("Paste an access token first.", "err");
+        return;
+      }
+      setStatus("Creating Razorpay order...", "muted");
+      let order;
+      try {
+        order = await apiJson("/billing/payments/create-order", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({ plan_id: plan.id }),
+        });
+      } catch (err) {
+        setStatus(err.message, "err");
+        return;
+      }
+
+      let settled = false;
+      const options = {
+        key: order.razorpay_key_id,
+        amount: order.amount_paise,
+        currency: order.currency,
+        name: "Infralyze",
+        description: order.plan_name,
+        order_id: order.razorpay_order_id,
+        handler: async function (response) {
+          settled = true;
+          try {
+            const verified = await apiJson("/billing/payments/verify", {
+              method: "POST",
+              headers: authHeaders(),
+              body: JSON.stringify({
+                razorpay_order_id: response.razorpay_order_id,
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_signature: response.razorpay_signature,
+              }),
+            });
+            setStatus("Payment verified. Plan access is active.", "ok");
+            resultEl.textContent = JSON.stringify(verified, null, 2);
+          } catch (err) {
+            setStatus(err.message, "err");
+            resultEl.textContent = err.message;
+          }
+        },
+        modal: {
+          ondismiss: async function () {
+            if (settled) return;
+            settled = true;
+            await markFailed(order.razorpay_order_id, "Checkout closed by user");
+            setStatus("Payment cancelled.", "err");
+          },
+        },
+      };
+
+      const rzp = new Razorpay(options);
+      rzp.on("payment.failed", async function (response) {
+        settled = true;
+        const reason = (response.error && (response.error.description || response.error.reason)) || "Payment failed";
+        await markFailed(order.razorpay_order_id, reason);
+        setStatus(reason, "err");
+        resultEl.textContent = JSON.stringify(response.error || response, null, 2);
+      });
+      rzp.open();
+      setStatus("Complete payment in the Razorpay window.", "muted");
+    }
+
+    document.getElementById("loadPlans").addEventListener("click", async function () {
+      if (!token()) {
+        setStatus("Paste an access token first.", "err");
+        return;
+      }
+      setStatus("Loading plans...", "muted");
+      try {
+        const plans = await apiJson("/billing/plans", { headers: authHeaders() });
+        const payable = plans.filter((plan) => !plan.is_default && plan.price_paise >= 100);
+        if (!payable.length) {
+          plansEl.innerHTML = "<p class='muted'>No paid plans are active yet. Ask an admin to create one.</p>";
+          setStatus("No paid plans found.", "err");
+          return;
+        }
+        plansEl.innerHTML = "";
+        payable.forEach((plan) => {
+          const wrap = document.createElement("div");
+          wrap.className = "plan";
+          const owned = plan.already_owned ? "Already owned" : (plan.user_eligible === false ? "Not eligible yet" : "Eligible");
+          wrap.innerHTML = "<strong>" + plan.name + "</strong>" +
+            "<div>Rs " + plan.price_inr.toFixed(2) + " · " + plan.duration_days + " days · versions " + plan.unlocks_versions.join(", ") + "</div>" +
+            "<div class='muted'>" + owned + "</div>";
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = plan.already_owned ? "Already active" : "Pay with Razorpay";
+          button.disabled = Boolean(plan.already_owned || plan.user_eligible === false);
+          button.addEventListener("click", function () { startCheckout(plan); });
+          wrap.appendChild(button);
+          plansEl.appendChild(wrap);
+        });
+        setStatus("Select a plan to open Razorpay Checkout.", "ok");
+      } catch (err) {
+        setStatus(err.message, "err");
+      }
+    });
+  </script>
+</body>
+</html>

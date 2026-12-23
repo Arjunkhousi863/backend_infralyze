@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set
 
@@ -10,9 +11,17 @@ from fastapi import HTTPException, status
 from app.core.config import get_settings
 from app.core.supabase import get_supabase_admin
 from app.schemas.billing import (
+    AdminBillingSummaryResponse,
+    AdminEntitlementResponse,
+    AdminPaymentResponse,
+    AdminUserBillingResponse,
+    CheckoutConfigResponse,
     CreateOrderRequest,
     CreateOrderResponse,
     EntitlementResponse,
+    PaymentFailedRequest,
+    PaymentFailedResponse,
+    PaymentResponse,
     PlanCreateRequest,
     PlanDeleteResponse,
     PlanResponse,
@@ -31,6 +40,71 @@ def _get_razorpay_client() -> razorpay.Client:
             detail="Razorpay is not configured. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in .env.",
         )
     return razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
+
+
+def _raise_razorpay_order_error(exc: Exception) -> None:
+    text = str(exc).lower()
+    status_code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    if status_code in (401, "401") or any(
+        token in text
+        for token in (
+            "authentication failed",
+            "unauthorized",
+            "invalid api key",
+            "invalid key",
+            "api key provided is invalid",
+        )
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Razorpay authentication failed. Check RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.",
+        )
+    raise HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail="Razorpay order creation failed.",
+    )
+
+
+def _signatures_match(expected: str, received: str) -> bool:
+    try:
+        return hmac.compare_digest(expected, received)
+    except (TypeError, ValueError):
+        return False
+
+
+def _user_display_name(profile: Optional[Dict[str, Any]]) -> Optional[str]:
+    if not profile:
+        return None
+    parts = [str(profile.get("first_name") or "").strip(), str(profile.get("last_name") or "").strip()]
+    name = " ".join(part for part in parts if part)
+    return name or None
+
+
+def _index_by_id(rows: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    return {str(row["id"]): row for row in rows}
+
+
+def _fetch_by_ids(table: str, ids: List[str], columns: str = "*") -> Dict[str, Dict[str, Any]]:
+    unique_ids = [item for item in dict.fromkeys(ids) if item]
+    if not unique_ids:
+        return {}
+    admin = get_supabase_admin()
+    res = admin.table(table).select(columns).in_("id", unique_ids).execute()
+    return _index_by_id(res.data or [])
+
+
+def _entitlements_by_payment_ids(payment_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    unique_ids = [item for item in dict.fromkeys(payment_ids) if item]
+    if not unique_ids:
+        return {}
+    admin = get_supabase_admin()
+    res = admin.table("user_entitlements").select("*").in_("payment_id", unique_ids).execute()
+    mapped: Dict[str, Dict[str, Any]] = {}
+    for row in res.data or []:
+        payment_id = str(row["payment_id"]) if row.get("payment_id") else None
+        if payment_id:
+            mapped[payment_id] = row
+    return mapped
 
 
 def _parse_dt(value: Any) -> datetime:
@@ -81,6 +155,78 @@ def _to_plan_response(
         user_eligible=user_eligible,
         already_owned=already_owned,
         created_at=_parse_dt(row["created_at"]) if row.get("created_at") else None,
+    )
+
+
+def _entitlement_is_active(row: Optional[Dict[str, Any]]) -> bool:
+    if not row:
+        return False
+    expires_at = _parse_dt(row["expires_at"])
+    return row.get("status") == "active" and expires_at > datetime.now(timezone.utc)
+
+
+def _to_payment_response(
+    row: Dict[str, Any],
+    plan: Optional[Dict[str, Any]] = None,
+    entitlement: Optional[Dict[str, Any]] = None,
+) -> PaymentResponse:
+    amount_paise = int(row["amount_paise"])
+    return PaymentResponse(
+        id=str(row["id"]),
+        user_id=str(row["user_id"]),
+        plan_id=str(row["plan_id"]),
+        plan_code=plan.get("code") if plan else None,
+        plan_name=plan.get("name") if plan else None,
+        duration_days=int(plan["duration_days"]) if plan and plan.get("duration_days") is not None else None,
+        razorpay_order_id=row["razorpay_order_id"],
+        razorpay_payment_id=row.get("razorpay_payment_id"),
+        amount_paise=amount_paise,
+        amount_inr=round(amount_paise / 100.0, 2),
+        currency=row.get("currency", "INR"),
+        status=row.get("status", "created"),
+        failure_reason=row.get("failure_reason"),
+        created_at=_parse_dt(row["created_at"]),
+        paid_at=_parse_dt(row["paid_at"]) if row.get("paid_at") else None,
+        entitlement_id=str(entitlement["id"]) if entitlement else None,
+        entitlement_status=entitlement.get("status") if entitlement else None,
+        entitlement_starts_at=_parse_dt(entitlement["starts_at"]) if entitlement else None,
+        entitlement_expires_at=_parse_dt(entitlement["expires_at"]) if entitlement else None,
+        is_plan_active=_entitlement_is_active(entitlement),
+    )
+
+
+def _to_admin_payment_response(
+    row: Dict[str, Any],
+    plan: Optional[Dict[str, Any]] = None,
+    entitlement: Optional[Dict[str, Any]] = None,
+    profile: Optional[Dict[str, Any]] = None,
+) -> AdminPaymentResponse:
+    base = _to_payment_response(row, plan=plan, entitlement=entitlement)
+    return AdminPaymentResponse(
+        **base.model_dump(),
+        user_email=(profile or {}).get("email"),
+        user_name=_user_display_name(profile),
+        user_mobile=(profile or {}).get("mobile"),
+        user_role=(profile or {}).get("role"),
+    )
+
+
+def _to_admin_entitlement_response(
+    row: Dict[str, Any],
+    plan: Optional[Dict[str, Any]] = None,
+    profile: Optional[Dict[str, Any]] = None,
+) -> AdminEntitlementResponse:
+    base = _to_entitlement_response(row)
+    return AdminEntitlementResponse(
+        **base.model_dump(),
+        plan_code=plan.get("code") if plan else None,
+        plan_name=plan.get("name") if plan else None,
+        duration_days=int(plan["duration_days"]) if plan and plan.get("duration_days") is not None else None,
+        user_email=(profile or {}).get("email"),
+        user_name=_user_display_name(profile),
+        user_mobile=(profile or {}).get("mobile"),
+        user_role=(profile or {}).get("role"),
+        is_paid_plan=bool(row.get("payment_id")),
     )
 
 
@@ -376,12 +522,19 @@ class BillingService:
                 ),
             )
 
+        amount_paise = int(plan["price_paise"])
+        if amount_paise < 100:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Plan amount must be at least 100 paise.",
+            )
+
         rzp = _get_razorpay_client()
         settings = get_settings()
         order_payload = {
-            "amount": int(plan["price_paise"]),
+            "amount": amount_paise,
             "currency": plan.get("currency", "INR"),
-            "receipt": f"inf_{user_id[:8]}_{str(plan['id'])[:8]}",
+            "receipt": f"inf_{user_id[:8]}_{int(time.time())}",
             "notes": {
                 "user_id": user_id,
                 "plan_id": str(plan["id"]),
@@ -390,11 +543,11 @@ class BillingService:
         }
         try:
             rzp_order = rzp.order.create(data=order_payload)
+        except HTTPException:
+            raise
         except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Razorpay order creation failed: {exc}",
-            )
+            _raise_razorpay_order_error(exc)
+            raise
 
         pay_res = (
             admin.table("payments")
@@ -403,7 +556,7 @@ class BillingService:
                     "user_id": user_id,
                     "plan_id": plan["id"],
                     "razorpay_order_id": rzp_order["id"],
-                    "amount_paise": int(plan["price_paise"]),
+                    "amount_paise": amount_paise,
                     "currency": plan.get("currency", "INR"),
                     "status": "created",
                 }
@@ -414,8 +567,10 @@ class BillingService:
         return CreateOrderResponse(
             payment_id=str(payment["id"]),
             razorpay_order_id=rzp_order["id"],
+            order_id=rzp_order["id"],
             razorpay_key_id=settings.RAZORPAY_KEY_ID,
-            amount_paise=int(plan["price_paise"]),
+            amount_paise=amount_paise,
+            amount=amount_paise,
             currency=plan.get("currency", "INR"),
             plan_id=str(plan["id"]),
             plan_name=plan["name"],
@@ -429,6 +584,11 @@ class BillingService:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="RAZORPAY_KEY_SECRET is not configured.",
+            )
+        if not (body.razorpay_order_id and body.razorpay_payment_id and body.razorpay_signature):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="razorpay_order_id, razorpay_payment_id, and razorpay_signature are required.",
             )
 
         admin = get_supabase_admin()
@@ -449,7 +609,7 @@ class BillingService:
         expected = hmac.new(
             settings.RAZORPAY_KEY_SECRET.encode("utf-8"), msg, hashlib.sha256
         ).hexdigest()
-        if not hmac.compare_digest(expected, body.razorpay_signature):
+        if not _signatures_match(expected, body.razorpay_signature):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid Razorpay payment signature.",
@@ -565,3 +725,254 @@ class BillingService:
         active_map = _active_versions_map(user_id)
         key = project_category_id or "global"
         return data_version in _owned_versions(active_map, key)
+
+    # ---------- 4. Payment history, checkout config, and admin tracking ----------
+
+    @staticmethod
+    def checkout_config() -> CheckoutConfigResponse:
+        settings = get_settings()
+        if not settings.RAZORPAY_KEY_ID:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Razorpay is not configured. Set RAZORPAY_KEY_ID in .env.",
+            )
+        return CheckoutConfigResponse(razorpay_key_id=settings.RAZORPAY_KEY_ID)
+
+    @staticmethod
+    def mark_payment_failed(body: PaymentFailedRequest, user_id: str) -> PaymentFailedResponse:
+        admin = get_supabase_admin()
+        pay_res = (
+            admin.table("payments")
+            .select("*")
+            .eq("razorpay_order_id", body.razorpay_order_id)
+            .eq("user_id", user_id)
+            .maybe_single()
+            .execute()
+        )
+        payment = pay_res.data
+        if not payment:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Payment order not found.")
+        if payment.get("status") == "paid":
+            return PaymentFailedResponse(
+                message="Payment is already marked paid.",
+                payment_id=str(payment["id"]),
+                status="paid",
+            )
+        admin.table("payments").update(
+            {
+                "status": "failed",
+                "failure_reason": (body.reason or "Payment cancelled or failed").strip()[:500],
+            }
+        ).eq("id", payment["id"]).execute()
+        return PaymentFailedResponse(
+            message="Payment marked as failed.",
+            payment_id=str(payment["id"]),
+            status="failed",
+        )
+
+    @staticmethod
+    def list_user_payments(user_id: str) -> List[PaymentResponse]:
+        admin = get_supabase_admin()
+        rows = (
+            admin.table("payments")
+            .select("*")
+            .eq("user_id", user_id)
+            .order("created_at", desc=True)
+            .execute()
+            .data
+            or []
+        )
+        plans = _fetch_by_ids("plans", [str(row["plan_id"]) for row in rows], "id, code, name, duration_days")
+        entitlements = _entitlements_by_payment_ids([str(row["id"]) for row in rows])
+        return [
+            _to_payment_response(
+                row,
+                plan=plans.get(str(row["plan_id"])),
+                entitlement=entitlements.get(str(row["id"])),
+            )
+            for row in rows
+        ]
+
+    @staticmethod
+    def list_admin_payments(
+        status_filter: Optional[str] = None,
+        user_id: Optional[str] = None,
+        plan_id: Optional[str] = None,
+        limit: Optional[int] = None,
+        offset: int = 0,
+    ) -> List[AdminPaymentResponse]:
+        admin = get_supabase_admin()
+        query = admin.table("payments").select("*").order("created_at", desc=True)
+        if status_filter:
+            query = query.eq("status", status_filter)
+        if user_id:
+            query = query.eq("user_id", user_id)
+        if plan_id:
+            query = query.eq("plan_id", plan_id)
+        if limit is not None:
+            query = query.range(offset, offset + limit - 1)
+        elif offset:
+            query = query.range(offset, offset + 999)
+        rows = query.execute().data or []
+        plans = _fetch_by_ids("plans", [str(row["plan_id"]) for row in rows], "id, code, name, duration_days")
+        profiles = _fetch_by_ids(
+            "profiles",
+            [str(row["user_id"]) for row in rows],
+            "id, first_name, last_name, email, mobile, role",
+        )
+        entitlements = _entitlements_by_payment_ids([str(row["id"]) for row in rows])
+        return [
+            _to_admin_payment_response(
+                row,
+                plan=plans.get(str(row["plan_id"])),
+                entitlement=entitlements.get(str(row["id"])),
+                profile=profiles.get(str(row["user_id"])),
+            )
+            for row in rows
+        ]
+
+    @staticmethod
+    def get_admin_payment(payment_id: str) -> AdminPaymentResponse:
+        admin = get_supabase_admin()
+        res = admin.table("payments").select("*").eq("id", payment_id).maybe_single().execute()
+        row = res.data
+        if not row:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Payment not found.")
+        plans = _fetch_by_ids("plans", [str(row["plan_id"])], "id, code, name, duration_days")
+        profiles = _fetch_by_ids(
+            "profiles",
+            [str(row["user_id"])],
+            "id, first_name, last_name, email, mobile, role",
+        )
+        entitlements = _entitlements_by_payment_ids([str(row["id"])])
+        return _to_admin_payment_response(
+            row,
+            plan=plans.get(str(row["plan_id"])),
+            entitlement=entitlements.get(str(row["id"])),
+            profile=profiles.get(str(row["user_id"])),
+        )
+
+    @staticmethod
+    def list_admin_entitlements(
+        user_id: Optional[str] = None,
+        plan_id: Optional[str] = None,
+        status_filter: Optional[str] = None,
+        active_only: bool = False,
+        limit: Optional[int] = None,
+        offset: int = 0,
+    ) -> List[AdminEntitlementResponse]:
+        admin = get_supabase_admin()
+        query = admin.table("user_entitlements").select("*").order("created_at", desc=True)
+        if user_id:
+            query = query.eq("user_id", user_id)
+        if plan_id:
+            query = query.eq("plan_id", plan_id)
+        if status_filter:
+            query = query.eq("status", status_filter)
+        if active_only:
+            query = query.eq("status", "active").gt("expires_at", datetime.now(timezone.utc).isoformat())
+        if limit is not None:
+            query = query.range(offset, offset + limit - 1)
+        elif offset:
+            query = query.range(offset, offset + 999)
+        rows = query.execute().data or []
+        plans = _fetch_by_ids("plans", [str(row["plan_id"]) for row in rows], "id, code, name, duration_days")
+        profiles = _fetch_by_ids(
+            "profiles",
+            [str(row["user_id"]) for row in rows],
+            "id, first_name, last_name, email, mobile, role",
+        )
+        return [
+            _to_admin_entitlement_response(
+                row,
+                plan=plans.get(str(row["plan_id"])),
+                profile=profiles.get(str(row["user_id"])),
+            )
+            for row in rows
+        ]
+
+    @staticmethod
+    def get_admin_user_billing(user_id: str) -> AdminUserBillingResponse:
+        admin = get_supabase_admin()
+        profile_res = (
+            admin.table("profiles")
+            .select("id, first_name, last_name, email, mobile, role")
+            .eq("id", user_id)
+            .maybe_single()
+            .execute()
+        )
+        profile = profile_res.data
+        if not profile:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+        payments = BillingService.list_admin_payments(user_id=user_id)
+        entitlements = BillingService.list_admin_entitlements(user_id=user_id)
+        has_active_paid_plan = any(item.is_currently_active and item.is_paid_plan for item in entitlements)
+        has_active_default_plan = any(
+            item.is_currently_active and not item.is_paid_plan for item in entitlements
+        )
+        role = profile.get("role") or "consumer"
+        access = BillingService.get_user_access_summary(user_id=user_id, role=role)
+        return AdminUserBillingResponse(
+            user_id=user_id,
+            user_email=profile.get("email"),
+            user_name=_user_display_name(profile),
+            user_mobile=profile.get("mobile"),
+            user_role=role,
+            has_active_paid_plan=has_active_paid_plan,
+            has_active_default_plan=has_active_default_plan,
+            active_versions_by_category=access.active_versions_by_category,
+            payments=payments,
+            entitlements=entitlements,
+        )
+
+    @staticmethod
+    def admin_billing_summary() -> AdminBillingSummaryResponse:
+        admin = get_supabase_admin()
+        payments = admin.table("payments").select("status, amount_paise").execute().data or []
+        entitlements = (
+            admin.table("user_entitlements").select("user_id, payment_id, status, expires_at").execute().data
+            or []
+        )
+        counts = {"created": 0, "paid": 0, "failed": 0, "refunded": 0}
+        revenue_paise = 0
+        for row in payments:
+            status_value = row.get("status") or "created"
+            if status_value in counts:
+                counts[status_value] += 1
+            if status_value == "paid":
+                revenue_paise += int(row.get("amount_paise") or 0)
+
+        now = datetime.now(timezone.utc)
+        active_entitlements = 0
+        expired_entitlements = 0
+        revoked_entitlements = 0
+        paid_users: Set[str] = set()
+        active_users: Set[str] = set()
+        for row in entitlements:
+            status_value = row.get("status") or "active"
+            is_active = status_value == "active" and _parse_dt(row["expires_at"]) > now
+            if status_value == "revoked":
+                revoked_entitlements += 1
+            elif is_active:
+                active_entitlements += 1
+                active_users.add(str(row["user_id"]))
+                if row.get("payment_id"):
+                    paid_users.add(str(row["user_id"]))
+            else:
+                expired_entitlements += 1
+
+        return AdminBillingSummaryResponse(
+            total_payments=len(payments),
+            created_payments=counts["created"],
+            paid_payments=counts["paid"],
+            failed_payments=counts["failed"],
+            refunded_payments=counts["refunded"],
+            revenue_paise=revenue_paise,
+            revenue_inr=round(revenue_paise / 100.0, 2),
+            active_entitlements=active_entitlements,
+            expired_entitlements=expired_entitlements,
+            revoked_entitlements=revoked_entitlements,
+            users_with_active_paid_plan=len(paid_users),
+            users_with_active_plan=len(active_users),
+        )

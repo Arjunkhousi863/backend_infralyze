@@ -86,8 +86,10 @@ class CreateOrderRequest(BaseModel):
 class CreateOrderResponse(BaseModel):
     payment_id: str
     razorpay_order_id: str
+    order_id: str
     razorpay_key_id: str
     amount_paise: int
+    amount: int
     currency: str
     plan_id: str
     plan_name: str
@@ -95,9 +97,20 @@ class CreateOrderResponse(BaseModel):
 
 
 class VerifyPaymentRequest(BaseModel):
-    razorpay_order_id: str
-    razorpay_payment_id: str
-    razorpay_signature: str
+    razorpay_order_id: str = Field(..., min_length=1)
+    razorpay_payment_id: str = Field(..., min_length=1)
+    razorpay_signature: str = Field(..., min_length=1)
+
+
+class PaymentFailedRequest(BaseModel):
+    razorpay_order_id: str = Field(..., min_length=1)
+    reason: Optional[str] = Field(default=None, max_length=500)
+
+
+class CheckoutConfigResponse(BaseModel):
+    razorpay_key_id: str
+    currency: str = "INR"
+    min_amount_paise: int = 100
 
 
 class EntitlementResponse(BaseModel):
@@ -126,3 +139,78 @@ class UserAccessSummaryResponse(BaseModel):
     has_full_admin_access: bool
     active_versions_by_category: Dict[str, List[int]]
     entitlements: List[EntitlementResponse]
+
+
+class PaymentResponse(BaseModel):
+    id: str
+    user_id: str
+    plan_id: str
+    plan_code: Optional[str] = None
+    plan_name: Optional[str] = None
+    duration_days: Optional[int] = None
+    razorpay_order_id: str
+    razorpay_payment_id: Optional[str] = None
+    amount_paise: int
+    amount_inr: float
+    currency: str
+    status: str
+    failure_reason: Optional[str] = None
+    created_at: datetime
+    paid_at: Optional[datetime] = None
+    entitlement_id: Optional[str] = None
+    entitlement_status: Optional[str] = None
+    entitlement_starts_at: Optional[datetime] = None
+    entitlement_expires_at: Optional[datetime] = None
+    is_plan_active: bool = False
+
+
+class AdminPaymentResponse(PaymentResponse):
+    user_email: Optional[str] = None
+    user_name: Optional[str] = None
+    user_mobile: Optional[str] = None
+    user_role: Optional[str] = None
+
+
+class AdminEntitlementResponse(EntitlementResponse):
+    plan_code: Optional[str] = None
+    plan_name: Optional[str] = None
+    duration_days: Optional[int] = None
+    user_email: Optional[str] = None
+    user_name: Optional[str] = None
+    user_mobile: Optional[str] = None
+    user_role: Optional[str] = None
+    is_paid_plan: bool = False
+
+
+class AdminUserBillingResponse(BaseModel):
+    user_id: str
+    user_email: Optional[str] = None
+    user_name: Optional[str] = None
+    user_mobile: Optional[str] = None
+    user_role: Optional[str] = None
+    has_active_paid_plan: bool
+    has_active_default_plan: bool
+    active_versions_by_category: Dict[str, List[int]]
+    payments: List[AdminPaymentResponse]
+    entitlements: List[AdminEntitlementResponse]
+
+
+class AdminBillingSummaryResponse(BaseModel):
+    total_payments: int
+    created_payments: int
+    paid_payments: int
+    failed_payments: int
+    refunded_payments: int
+    revenue_paise: int
+    revenue_inr: float
+    active_entitlements: int
+    expired_entitlements: int
+    revoked_entitlements: int
+    users_with_active_paid_plan: int
+    users_with_active_plan: int
+
+
+class PaymentFailedResponse(BaseModel):
+    message: str
+    payment_id: str
+    status: str

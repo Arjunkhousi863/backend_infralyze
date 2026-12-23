@@ -22,8 +22,12 @@ from app.schemas.auth import (
     UserProfileResponse,
 )
 from app.schemas.billing import (
+    CheckoutConfigResponse,
     CreateOrderRequest,
     CreateOrderResponse,
+    PaymentFailedRequest,
+    PaymentFailedResponse,
+    PaymentResponse,
     PlanResponse,
     UserAccessSummaryResponse,
     VerifyPaymentRequest,
@@ -409,6 +413,12 @@ def user_list_plans(
     )
 
 
+@router.get("/billing/checkout-config", response_model=CheckoutConfigResponse)
+def user_checkout_config():
+    """Public Razorpay key id for Standard Checkout. Never returns the key secret."""
+    return BillingService.checkout_config()
+
+
 @router.post("/billing/payments/create-order", response_model=CreateOrderResponse)
 def user_create_order(
     body: CreateOrderRequest,
@@ -427,10 +437,25 @@ def user_verify_payment(
     return BillingService.verify_payment(body, user_id=user.id)
 
 
+@router.post("/billing/payments/failed", response_model=PaymentFailedResponse)
+def user_mark_payment_failed(
+    body: PaymentFailedRequest,
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Record a cancelled or failed checkout."""
+    return BillingService.mark_payment_failed(body, user_id=user.id)
+
+
 @router.get("/billing/me/entitlements", response_model=UserAccessSummaryResponse)
 def user_entitlements(user: CurrentUser = Depends(get_current_user)):
     """Active entitlements / unlocked versions for the current user."""
     return BillingService.get_user_access_summary(user_id=user.id, role=user.role)
+
+
+@router.get("/billing/me/payments", response_model=List[PaymentResponse])
+def user_payments(user: CurrentUser = Depends(get_current_user)):
+    """Payment history and whether each purchased plan is currently active."""
+    return BillingService.list_user_payments(user_id=user.id)
 
 
 # ---------- Quiz (logged-in extras) ----------

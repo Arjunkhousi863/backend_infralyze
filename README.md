@@ -180,7 +180,24 @@ Base prefix: `/api/v1`
 | `GET` | `/api/v1/billing/admin/plans` | Admin JWT | List all plans (including inactive). |
 | `DELETE` | `/api/v1/billing/admin/plans/{plan_id}` | Admin JWT | Delete a plan with no payment or entitlement history. Plans that were purchased must be deactivated with `PATCH` (`is_active=false`) instead. |
 | `GET` | `/api/v1/billing/plans` | Bearer JWT | List active plans with `user_eligible` and `already_owned` flags for the logged-in user. Every user already owns the default v1 plan. |
+| `GET` | `/api/v1/billing/checkout-config` | Public | Returns the public Razorpay key id only. Never returns the key secret. |
 | `POST` | `/api/v1/billing/payments/create-order` | Bearer JWT | Create a Razorpay order for an eligible plan/upgrade. |
 | `POST` | `/api/v1/billing/payments/verify` | Bearer JWT | Verify Razorpay Checkout signature and unlock time-based access. |
+| `POST` | `/api/v1/billing/payments/failed` | Bearer JWT | Record a cancelled or failed checkout. |
 | `POST` | `/api/v1/billing/payments/webhook` | Razorpay Webhook | Server-to-server backup for `payment.captured`, `payment.failed`, and `refund.processed`. |
 | `GET` | `/api/v1/billing/me/entitlements` | Bearer JWT | View active unlocked versions per category and expiry dates. |
+| `GET` | `/api/v1/billing/me/payments` | Bearer JWT | Current user's payment history and whether each purchased plan is active. |
+| `GET` | `/api/v1/billing/admin/summary` | Admin JWT | Payment totals, revenue, and active/expired plan counts. |
+| `GET` | `/api/v1/billing/admin/payments` | Admin JWT | All payments with buyer, plan, status, and whether access is active. Filter with `?status=paid`. |
+| `GET` | `/api/v1/billing/admin/payments/{payment_id}` | Admin JWT | One payment with buyer, plan, and entitlement details. |
+| `GET` | `/api/v1/billing/admin/entitlements` | Admin JWT | All user plan entitlements. Use `?active_only=true` for currently active plans. |
+| `GET` | `/api/v1/billing/admin/users/{user_id}` | Admin JWT | One user's purchases, entitlements, and active/inactive plan status. |
+
+App aliases: `/api/v1/user/billing/plans`, `/api/v1/user/billing/payments/create-order`, `/api/v1/user/billing/payments/verify`, `/api/v1/user/billing/me/payments`, `/api/v1/user/billing/me/entitlements`.
+
+### D. Test checkout pages
+1. Start the API: `uvicorn app.main:app --reload --port 8000`
+2. Log in and copy the `access_token`.
+3. Open **http://127.0.0.1:8000/checkout**, paste the user token, load plans, and click **Pay with Razorpay**.
+4. Use Razorpay test card `4111 1111 1111 1111`, any future expiry, and any CVV.
+5. Open **http://127.0.0.1:8000/admin/billing**, paste an admin token, and review payments, revenue, and whether each plan is active.

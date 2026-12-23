@@ -4,8 +4,16 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from app.core.security import CurrentUser, get_current_user, require_role
 from app.schemas.billing import (
+    AdminBillingSummaryResponse,
+    AdminEntitlementResponse,
+    AdminPaymentResponse,
+    AdminUserBillingResponse,
+    CheckoutConfigResponse,
     CreateOrderRequest,
     CreateOrderResponse,
+    PaymentFailedRequest,
+    PaymentFailedResponse,
+    PaymentResponse,
     PlanCreateRequest,
     PlanDeleteResponse,
     PlanResponse,
@@ -63,6 +71,72 @@ def admin_delete_plan(
     return BillingService.delete_plan(plan_id)
 
 
+@router.get("/admin/summary", response_model=AdminBillingSummaryResponse)
+def admin_billing_summary(
+    admin_user: CurrentUser = Depends(require_role("admin")),
+):
+    """Admin-only: payment totals, revenue, and active/expired plan counts."""
+    return BillingService.admin_billing_summary()
+
+
+@router.get("/admin/payments", response_model=List[AdminPaymentResponse])
+def admin_list_payments(
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    user_id: Optional[str] = Query(default=None),
+    plan_id: Optional[str] = Query(default=None),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    admin_user: CurrentUser = Depends(require_role("admin")),
+):
+    """Admin-only: list Razorpay payments with user, plan, and active/expired status."""
+    return BillingService.list_admin_payments(
+        status_filter=status_filter,
+        user_id=user_id,
+        plan_id=plan_id,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/admin/payments/{payment_id}", response_model=AdminPaymentResponse)
+def admin_get_payment(
+    payment_id: str,
+    admin_user: CurrentUser = Depends(require_role("admin")),
+):
+    """Admin-only: one payment with buyer, plan, and entitlement details."""
+    return BillingService.get_admin_payment(payment_id)
+
+
+@router.get("/admin/entitlements", response_model=List[AdminEntitlementResponse])
+def admin_list_entitlements(
+    user_id: Optional[str] = Query(default=None),
+    plan_id: Optional[str] = Query(default=None),
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    active_only: bool = Query(default=False),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    admin_user: CurrentUser = Depends(require_role("admin")),
+):
+    """Admin-only: list user plan entitlements and whether each is currently active."""
+    return BillingService.list_admin_entitlements(
+        user_id=user_id,
+        plan_id=plan_id,
+        status_filter=status_filter,
+        active_only=active_only,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/admin/users/{user_id}", response_model=AdminUserBillingResponse)
+def admin_user_billing(
+    user_id: str,
+    admin_user: CurrentUser = Depends(require_role("admin")),
+):
+    """Admin-only: one user's purchases, entitlements, and whether plans are active."""
+    return BillingService.get_admin_user_billing(user_id)
+
+
 # ---------- 2. User Plan Discovery ----------
 
 @router.get("/plans", response_model=List[PlanResponse])
@@ -80,6 +154,12 @@ def list_plans_for_user(
 
 
 # ---------- 3. Razorpay Checkout & Webhook ----------
+
+@router.get("/checkout-config", response_model=CheckoutConfigResponse)
+def checkout_config():
+    """Public Razorpay key id for Standard Checkout. Never returns the key secret."""
+    return BillingService.checkout_config()
+
 
 @router.post("/payments/create-order", response_model=CreateOrderResponse)
 def create_razorpay_order(
@@ -99,6 +179,15 @@ def verify_razorpay_payment(
     return BillingService.verify_payment(body, user_id=user.id)
 
 
+@router.post("/payments/failed", response_model=PaymentFailedResponse)
+def mark_razorpay_payment_failed(
+    body: PaymentFailedRequest,
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Record a cancelled or failed checkout so admin payment history stays accurate."""
+    return BillingService.mark_payment_failed(body, user_id=user.id)
+
+
 @router.post("/payments/webhook")
 async def razorpay_webhook(request: Request):
     """Server-to-server Razorpay webhook (handles payment.captured, payment.failed, refund.processed)."""
@@ -113,3 +202,9 @@ async def razorpay_webhook(request: Request):
 def get_my_entitlements(user: CurrentUser = Depends(get_current_user)):
     """Return active unlocked versions per category and all time-based entitlements."""
     return BillingService.get_user_access_summary(user_id=user.id, role=user.role)
+
+
+@router.get("/me/payments", response_model=List[PaymentResponse])
+def get_my_payments(user: CurrentUser = Depends(get_current_user)):
+    """Return the current user's Razorpay payment history and whether each plan is active."""
+    return BillingService.list_user_payments(user_id=user.id)

@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Infralyze Admin Billing</title>
+  <style>
+    body { font-family: Segoe UI, sans-serif; margin: 0; background: #f4f6f8; color: #1b2430; }
+    main { max-width: 1100px; margin: 32px auto; padding: 0 16px 48px; }
+    .card { background: #fff; border-radius: 12px; padding: 20px; margin-top: 16px; box-shadow: 0 8px 24px rgba(16, 24, 40, 0.08); }
+    label { display: block; font-weight: 600; margin: 12px 0 6px; }
+    input, select, button { padding: 10px 12px; border-radius: 8px; border: 1px solid #cfd6de; font-size: 15px; }
+    input, select { width: 100%; box-sizing: border-box; }
+    button { background: #0b6bcb; color: #fff; border: 0; cursor: pointer; font-weight: 600; margin-top: 16px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e3e8ee; vertical-align: top; }
+    .muted { color: #5b6775; }
+    .ok { color: #0f7b3a; }
+    .err { color: #b42318; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+    .stat { background: #f8fafc; border-radius: 10px; padding: 12px; }
+    .stat strong { display: block; font-size: 22px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Admin billing</h1>
+    <p class="muted">See who bought which plan, payment status, and whether access is still active.</p>
+
+    <section class="card">
+      <label for="token">Admin access token</label>
+      <input id="token" type="password" placeholder="Paste admin Bearer access_token" />
+      <label for="status">Payment status filter</label>
+      <select id="status">
+        <option value="">All</option>
+        <option value="created">created</option>
+        <option value="paid">paid</option>
+        <option value="failed">failed</option>
+        <option value="refunded">refunded</option>
+      </select>
+      <button id="load" type="button">Load billing data</button>
+      <p id="message" class="muted"></p>
+    </section>
+
+    <section class="card">
+      <h2>Summary</h2>
+      <div id="summary" class="grid muted">Load data to see totals.</div>
+    </section>
+
+    <section class="card">
+      <h2>Payments</h2>
+      <div id="payments" class="muted">No payments loaded.</div>
+    </section>
+
+    <section class="card">
+      <h2>Plan entitlements</h2>
+      <div id="entitlements" class="muted">No entitlements loaded.</div>
+    </section>
+  </main>
+
+  <script>
+    const api = "/api/v1/billing";
+    const messageEl = document.getElementById("message");
+
+    function token() {
+      return document.getElementById("token").value.trim();
+    }
+
+    function headers() {
+      return { Authorization: "Bearer " + token() };
+    }
+
+    async function apiJson(path) {
+      const response = await fetch(api + path, { headers: headers() });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = data.detail;
+        throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail || data));
+      }
+      return data;
+    }
+
+    function table(rows, columns) {
+      if (!rows.length) return "<p class='muted'>No records.</p>";
+      const head = columns.map((col) => "<th>" + col.label + "</th>").join("");
+      const body = rows.map((row) => {
+        return "<tr>" + columns.map((col) => "<td>" + col.value(row) + "</td>").join("") + "</tr>";
+      }).join("");
+      return "<table><thead><tr>" + head + "</tr></thead><tbody>" + body + "</tbody></table>";
+    }
+
+    document.getElementById("load").addEventListener("click", async function () {
+      if (!token()) {
+        messageEl.textContent = "Paste an admin access token first.";
+        messageEl.className = "err";
+        return;
+      }
+      messageEl.textContent = "Loading...";
+      messageEl.className = "muted";
+      const status = document.getElementById("status").value;
+      const paymentQuery = status ? ("?status=" + encodeURIComponent(status)) : "";
+      try {
+        const [summary, payments, entitlements] = await Promise.all([
+          apiJson("/admin/summary"),
+          apiJson("/admin/payments" + paymentQuery),
+          apiJson("/admin/entitlements"),
+        ]);
+        document.getElementById("summary").innerHTML = [
+          ["Paid payments", summary.paid_payments],
+          ["Revenue (INR)", summary.revenue_inr],
+          ["Failed payments", summary.failed_payments],
+          ["Active entitlements", summary.active_entitlements],
+          ["Users with paid plan", summary.users_with_active_paid_plan],
+          ["Users with any active plan", summary.users_with_active_plan],
+        ].map((item) => "<div class='stat'><span>" + item[0] + "</span><strong>" + item[1] + "</strong></div>").join("");
+
+        document.getElementById("payments").innerHTML = table(payments, [
+          { label: "User", value: (row) => (row.user_name || "") + "<br>" + (row.user_email || row.user_id) },
+          { label: "Plan", value: (row) => (row.plan_name || row.plan_id) },
+          { label: "Amount", value: (row) => "Rs " + Number(row.amount_inr).toFixed(2) },
+          { label: "Payment", value: (row) => row.status },
+          { label: "Plan active", value: (row) => row.is_plan_active ? "Yes" : "No" },
+          { label: "Expires", value: (row) => row.entitlement_expires_at || "-" },
+          { label: "Razorpay", value: (row) => (row.razorpay_payment_id || row.razorpay_order_id) },
+        ]);
+
+        document.getElementById("entitlements").innerHTML = table(entitlements, [
+          { label: "User", value: (row) => (row.user_name || "") + "<br>" + (row.user_email || row.user_id) },
+          { label: "Plan", value: (row) => (row.plan_name || row.plan_id) },
+          { label: "Paid plan", value: (row) => row.is_paid_plan ? "Yes" : "Default / free" },
+          { label: "Active now", value: (row) => row.is_currently_active ? "Yes" : "No" },
+          { label: "Status", value: (row) => row.status },
+          { label: "Versions", value: (row) => (row.unlocked_versions || []).join(", ") },
+          { label: "Expires", value: (row) => row.expires_at },
+        ]);
+        messageEl.textContent = "Billing data loaded.";
+        messageEl.className = "ok";
+      } catch (err) {
+        messageEl.textContent = err.message;
+        messageEl.className = "err";
+      }
+    });
+  </script>
+</body>
+</html>
