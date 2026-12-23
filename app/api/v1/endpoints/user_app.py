@@ -29,7 +29,10 @@ from app.schemas.billing import (
     VerifyPaymentRequest,
     VerifyPaymentResponse,
 )
-from app.schemas.chapter_item_tests import ChapterItemTestsGroupedResponse
+from app.schemas.chapter_item_tests import (
+    ChapterItemMaterialTestsResponse,
+    ChapterItemTestsGroupedResponse,
+)
 from app.schemas.chapter_items import ChapterItemResponse, ChapterItemTestResponse
 from app.schemas.chapters import ChapterResponse
 from app.schemas.circular_refs import CircularRefResponse
@@ -224,6 +227,43 @@ def user_get_chapter_item(
 ):
     """Get one SOR chapter item (includes nested tests). Bearer token optional."""
     return ChapterItemsService.get_by_id(str(item_id))
+
+
+@router.get(
+    "/chapter-items/{item_id}/standard-materials",
+    response_model=List[TestMaterialResponse],
+)
+def user_list_chapter_item_standard_materials(
+    item_id: UUID,
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
+):
+    """
+    Standard materials for the SOR item dropdown.
+    Only materials with is_standard=true. Bearer token optional.
+    """
+    return ChapterItemTestsService.list_standard_materials_for_item(str(item_id))
+
+
+@router.get(
+    "/chapter-items/{item_id}/material-tests",
+    response_model=ChapterItemMaterialTestsResponse,
+)
+def user_list_chapter_item_material_tests(
+    item_id: UUID,
+    material: str = Query(..., min_length=1, max_length=200),
+    data_version: Optional[int] = Query(default=None, ge=1),
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
+):
+    """
+    Tests for the selected material on a SOR item.
+    Non-standard materials return an empty tests list.
+    Bearer token optional.
+    """
+    return ChapterItemTestsService.list_tests_for_material(
+        str(item_id),
+        material=material,
+        data_version=data_version,
+    )
 
 
 @router.get(

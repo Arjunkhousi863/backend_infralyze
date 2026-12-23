@@ -101,6 +101,15 @@ class ChapterItemTestsGroupedResponse(BaseModel):
     groups: List[ChapterItemTestGroup]
 
 
+class ChapterItemMaterialTestsResponse(BaseModel):
+    """Tests for one selected standard material on a SOR chapter item."""
+
+    chapter_item_id: str
+    material: str
+    is_standard: bool
+    tests: List[ChapterItemTestResponse] = Field(default_factory=list)
+
+
 class ChapterItemTestDeleteResponse(BaseModel):
     message: str
     id: str

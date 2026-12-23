@@ -99,6 +99,9 @@ class TestRefsService:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
         return [self._to_response(row) for row in rows]
 
+    def list_names(self, is_standard: Optional[bool] = None) -> List[str]:
+        return [row.name for row in self.list_all(is_standard=is_standard)]
+
     def get_by_id(self, ref_id: str) -> TestRefResponseBody:
         admin = get_supabase_admin()
         try:

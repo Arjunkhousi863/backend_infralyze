@@ -7,6 +7,7 @@ from fastapi import HTTPException, status
 from app.core.security import CurrentUser
 from app.core.supabase import get_supabase_admin, get_supabase_user_client
 from app.schemas.chapter_item_tests import (
+    ChapterItemMaterialTestsResponse,
     ChapterItemTestCreateRequest,
     ChapterItemTestDeleteResponse,
     ChapterItemTestGroup,
@@ -15,6 +16,11 @@ from app.schemas.chapter_item_tests import (
     ChapterItemTestUpdateRequest,
 )
 from app.schemas.chapter_items import ChapterItemTestResponse
+from app.schemas.test_refs import TestMaterialResponse
+from app.services.test_refs_service import (
+    construction_operations_service,
+    test_materials_service,
+)
 
 _TEST_LINK_SELECT = "*, tests(test_name, test_type, test_method, test_on, test_material)"
 
@@ -176,6 +182,44 @@ def _raise_write_error(exc: Exception) -> None:
     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
 
+def standard_material_lookup() -> Dict[str, Any]:
+    standard_rows = test_materials_service.list_all(is_standard=True)
+    non_standard_names = set(test_materials_service.list_names(is_standard=False))
+    operation_names = set(construction_operations_service.list_names())
+    standard_by_name = {row.name: row for row in standard_rows}
+    return {
+        "standard_by_name": standard_by_name,
+        "standard_names": set(standard_by_name),
+        "non_standard_names": non_standard_names,
+        "operation_names": operation_names,
+    }
+
+
+def _is_hidden_non_standard_material(
+    group_value: Optional[str],
+    lookup: Dict[str, Any],
+) -> bool:
+    if not group_value:
+        return False
+    if group_value in lookup["standard_names"]:
+        return False
+    if group_value in lookup["operation_names"]:
+        return False
+    return group_value in lookup["non_standard_names"]
+
+
+def filter_standard_material_tests(
+    tests: List[ChapterItemTestResponse],
+    lookup: Optional[Dict[str, Any]] = None,
+) -> List[ChapterItemTestResponse]:
+    resolved = lookup or standard_material_lookup()
+    return [
+        test
+        for test in tests
+        if not _is_hidden_non_standard_material(test.group_value, resolved)
+    ]
+
+
 def _group_tests(tests: List[ChapterItemTestResponse]) -> List[ChapterItemTestGroup]:
     buckets: "OrderedDict[Optional[str], List[ChapterItemTestResponse]]" = OrderedDict()
     for test in tests:
@@ -195,6 +239,7 @@ class ChapterItemTestsService:
         item_id: str,
         data_version: Optional[int] = None,
         group_value: Optional[str] = None,
+        standard_only: bool = False,
     ) -> List[ChapterItemTestResponse]:
         _require_chapter_item(item_id)
         admin = get_supabase_admin()
@@ -213,19 +258,98 @@ class ChapterItemTestsService:
             rows = query.execute().data or []
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-        return [to_test_response(row) for row in rows]
+        tests = [to_test_response(row) for row in rows]
+        if standard_only:
+            return filter_standard_material_tests(tests)
+        return tests
 
     @staticmethod
     def list_grouped(
         item_id: str,
         data_version: Optional[int] = None,
+        standard_only: bool = False,
     ) -> ChapterItemTestsGroupedResponse:
         tests = ChapterItemTestsService.list_for_item(
-            item_id, data_version=data_version
+            item_id,
+            data_version=data_version,
+            standard_only=standard_only,
         )
         return ChapterItemTestsGroupedResponse(
             chapter_item_id=item_id,
             groups=_group_tests(tests),
+        )
+
+    @staticmethod
+    def list_standard_materials_for_item(item_id: str) -> List[TestMaterialResponse]:
+        item = _require_chapter_item(item_id)
+        lookup = standard_material_lookup()
+        standard_by_name: Dict[str, TestMaterialResponse] = lookup["standard_by_name"]
+
+        admin = get_supabase_admin()
+        try:
+            item_row = (
+                admin.table("chapter_items")
+                .select("material")
+                .eq("id", item_id)
+                .maybe_single()
+                .execute()
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+        item_materials = []
+        if item_row is not None and item_row.data:
+            item_materials = _as_list(item_row.data.get("material"))
+
+        tests = ChapterItemTestsService.list_for_item(
+            item_id,
+            data_version=int(item.get("data_version") or 1),
+            standard_only=True,
+        )
+        names: List[str] = []
+        seen = set()
+        for name in item_materials + [
+            test.group_value for test in tests if test.group_value
+        ]:
+            if name in seen or name not in standard_by_name:
+                continue
+            seen.add(name)
+            names.append(name)
+        return [standard_by_name[name] for name in names]
+
+    @staticmethod
+    def list_tests_for_material(
+        item_id: str,
+        material: str,
+        data_version: Optional[int] = None,
+    ) -> ChapterItemMaterialTestsResponse:
+        selected = (material or "").strip()
+        if not selected:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Provide a material name.",
+            )
+        lookup = standard_material_lookup()
+        is_standard = selected in lookup["standard_names"]
+        if _is_hidden_non_standard_material(selected, lookup):
+            _require_chapter_item(item_id)
+            return ChapterItemMaterialTestsResponse(
+                chapter_item_id=item_id,
+                material=selected,
+                is_standard=False,
+                tests=[],
+            )
+        tests = ChapterItemTestsService.list_for_item(
+            item_id,
+            data_version=data_version,
+            group_value=selected,
+            standard_only=True,
+        )
+        return ChapterItemMaterialTestsResponse(
+            chapter_item_id=item_id,
+            material=selected,
+            is_standard=is_standard,
+            tests=tests,
         )
 
     @staticmethod
