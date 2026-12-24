@@ -43,7 +43,15 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> List[str]:
-        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        origins = [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        for origin in (
+            "https://web-infralyze.onrender.com",
+            "https://www.infralyze.in",
+            "https://infralyze.in",
+        ):
+            if origin not in origins:
+                origins.append(origin)
+        return origins
 
 
 @lru_cache

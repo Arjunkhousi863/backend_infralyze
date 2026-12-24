@@ -1,12 +1,15 @@
 import hashlib
 import hmac
 import json
+import logging
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set
 
 import razorpay
 from fastapi import HTTPException, status
+
+logger = logging.getLogger(__name__)
 
 from app.core.config import get_settings
 from app.core.supabase import get_supabase_admin
@@ -27,6 +30,7 @@ from app.schemas.billing import (
     PlanResponse,
     PlanUpdateRequest,
     UserAccessSummaryResponse,
+    ConfirmPaymentRequest,
     VerifyPaymentRequest,
     VerifyPaymentResponse,
 )
@@ -72,6 +76,39 @@ def _signatures_match(expected: str, received: str) -> bool:
         return False
 
 
+def _first_row(result: Any) -> Optional[Dict[str, Any]]:
+    data = getattr(result, "data", None)
+    if isinstance(data, list):
+        return data[0] if data else None
+    if isinstance(data, dict):
+        return data
+    return None
+
+
+def _fetch_one(table: str, filters: Dict[str, Any], columns: str = "*") -> Optional[Dict[str, Any]]:
+    """Fetch at most one row without PostgREST maybe_single 0-row errors."""
+    admin = get_supabase_admin()
+    query = admin.table(table).select(columns)
+    for key, value in filters.items():
+        query = query.eq(key, value)
+    return _first_row(query.limit(1).execute())
+
+
+def _db_error_detail(exc: Exception) -> str:
+    for attr in ("message", "details", "hint"):
+        value = getattr(exc, attr, None)
+        if value:
+            return str(value)
+    args = getattr(exc, "args", None)
+    if args:
+        first = args[0]
+        if isinstance(first, dict):
+            return str(first.get("message") or first.get("details") or first)
+        return str(first)
+    text = str(exc).strip()
+    return text or exc.__class__.__name__
+
+
 def _user_display_name(profile: Optional[Dict[str, Any]]) -> Optional[str]:
     if not profile:
         return None
@@ -110,7 +147,14 @@ def _entitlements_by_payment_ids(payment_ids: List[str]) -> Dict[str, Dict[str, 
 def _parse_dt(value: Any) -> datetime:
     if isinstance(value, datetime):
         return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    text = str(value).strip().replace("Z", "+00:00")
+    if " " in text and "T" not in text:
+        text = text.replace(" ", "T", 1)
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        parsed = datetime.strptime(text[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 def _to_entitlement_response(row: Dict[str, Any]) -> EntitlementResponse:
@@ -321,45 +365,69 @@ def _activate_payment_and_grant_entitlement(
     admin = get_supabase_admin()
     payment_id = str(payment_row["id"])
 
-    # Idempotency: if entitlement already granted for this payment, return it
-    existing_ent = (
-        admin.table("user_entitlements")
-        .select("*")
-        .eq("payment_id", payment_id)
-        .maybe_single()
-        .execute()
-    )
-    if existing_ent.data:
-        return _to_entitlement_response(existing_ent.data)
+    existing_ent = _fetch_one("user_entitlements", {"payment_id": payment_id})
+    if existing_ent:
+        return _to_entitlement_response(existing_ent)
+
+    plan = _fetch_one("plans", {"id": payment_row["plan_id"]})
+    if not plan:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan not found for this payment.")
+
+    unlocks = [int(v) for v in (plan.get("unlocks_versions") or []) if v is not None]
+    if not unlocks:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="This plan has no unlock versions configured. Ask an admin to fix the plan.",
+        )
 
     now = datetime.now(timezone.utc)
-    plan_res = admin.table("plans").select("*").eq("id", payment_row["plan_id"]).single().execute()
-    plan = plan_res.data
-
-    # Mark payment as paid
     update_pay: Dict[str, Any] = {
         "status": "paid",
         "razorpay_payment_id": razorpay_payment_id,
         "paid_at": now.isoformat(),
+        "failure_reason": None,
     }
     if razorpay_signature:
         update_pay["razorpay_signature"] = razorpay_signature
-    admin.table("payments").update(update_pay).eq("id", payment_id).execute()
+    try:
+        admin.table("payments").update(update_pay).eq("id", payment_id).execute()
+    except Exception as exc:
+        logger.exception("Failed to mark payment %s as paid", payment_id)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Payment was captured, but saving paid status failed: {_db_error_detail(exc)}",
+        ) from exc
 
-    # Grant time-based entitlement for plan.duration_days
     expires_at = now + timedelta(days=int(plan["duration_days"]))
     ent_payload = {
         "user_id": payment_row["user_id"],
         "plan_id": plan["id"],
         "payment_id": payment_id,
         "project_category_id": plan.get("project_category_id"),
-        "unlocked_versions": plan["unlocks_versions"],
+        "unlocked_versions": unlocks,
         "starts_at": now.isoformat(),
         "expires_at": expires_at.isoformat(),
         "status": "active",
     }
-    ent_res = admin.table("user_entitlements").insert(ent_payload).execute()
-    return _to_entitlement_response(ent_res.data[0])
+    try:
+        ent_res = admin.table("user_entitlements").insert(ent_payload).execute()
+    except Exception as exc:
+        existing_ent = _fetch_one("user_entitlements", {"payment_id": payment_id})
+        if existing_ent:
+            return _to_entitlement_response(existing_ent)
+        logger.exception("Failed to grant entitlement for payment %s", payment_id)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Payment was captured, but unlocking the plan failed: {_db_error_detail(exc)}",
+        ) from exc
+
+    granted = _first_row(ent_res) or _fetch_one("user_entitlements", {"payment_id": payment_id})
+    if not granted:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Payment was captured, but the plan entitlement was not returned.",
+        )
+    return _to_entitlement_response(granted)
 
 
 class BillingService:
@@ -591,16 +659,10 @@ class BillingService:
                 detail="razorpay_order_id, razorpay_payment_id, and razorpay_signature are required.",
             )
 
-        admin = get_supabase_admin()
-        pay_res = (
-            admin.table("payments")
-            .select("*")
-            .eq("razorpay_order_id", body.razorpay_order_id)
-            .eq("user_id", user_id)
-            .maybe_single()
-            .execute()
+        payment = _fetch_one(
+            "payments",
+            {"razorpay_order_id": body.razorpay_order_id, "user_id": user_id},
         )
-        payment = pay_res.data
         if not payment:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Payment order not found.")
 
@@ -615,15 +677,78 @@ class BillingService:
                 detail="Invalid Razorpay payment signature.",
             )
 
-        entitlement = _activate_payment_and_grant_entitlement(
-            payment_row=payment,
-            razorpay_payment_id=body.razorpay_payment_id,
-            razorpay_signature=body.razorpay_signature,
-        )
+        try:
+            entitlement = _activate_payment_and_grant_entitlement(
+                payment_row=payment,
+                razorpay_payment_id=body.razorpay_payment_id,
+                razorpay_signature=body.razorpay_signature,
+            )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.exception("verify_payment failed for order %s", body.razorpay_order_id)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Payment verification failed: {_db_error_detail(exc)}",
+            ) from exc
         return VerifyPaymentResponse(
             message="Payment verified and access unlocked.",
             payment_id=str(payment["id"]),
             razorpay_payment_id=body.razorpay_payment_id,
+            entitlement=entitlement,
+        )
+
+    @staticmethod
+    def confirm_payment(body: ConfirmPaymentRequest, user_id: str) -> VerifyPaymentResponse:
+        """Unlock access by confirming a captured Razorpay payment for this user's order."""
+        payment = _fetch_one(
+            "payments",
+            {"razorpay_order_id": body.razorpay_order_id, "user_id": user_id},
+        )
+        if not payment:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Payment order not found.")
+
+        if payment.get("status") == "paid" and payment.get("razorpay_payment_id"):
+            entitlement = _activate_payment_and_grant_entitlement(
+                payment_row=payment,
+                razorpay_payment_id=str(payment["razorpay_payment_id"]),
+            )
+            return VerifyPaymentResponse(
+                message="Payment already verified and access unlocked.",
+                payment_id=str(payment["id"]),
+                razorpay_payment_id=str(payment["razorpay_payment_id"]),
+                entitlement=entitlement,
+            )
+
+        rzp = _get_razorpay_client()
+        try:
+            order_payments = rzp.order.payments(body.razorpay_order_id)
+        except Exception as exc:
+            _raise_razorpay_order_error(exc)
+            raise
+
+        items = (order_payments or {}).get("items") or []
+        captured = None
+        for item in items:
+            if body.razorpay_payment_id and item.get("id") != body.razorpay_payment_id:
+                continue
+            if item.get("status") == "captured" and item.get("order_id") == body.razorpay_order_id:
+                captured = item
+                break
+        if not captured:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Razorpay has not captured this payment yet.",
+            )
+
+        entitlement = _activate_payment_and_grant_entitlement(
+            payment_row=payment,
+            razorpay_payment_id=str(captured["id"]),
+        )
+        return VerifyPaymentResponse(
+            message="Payment confirmed and access unlocked.",
+            payment_id=str(payment["id"]),
+            razorpay_payment_id=str(captured["id"]),
             entitlement=entitlement,
         )
 
@@ -652,26 +777,23 @@ class BillingService:
 
         event = json.loads(raw_body.decode("utf-8"))
         event_type = event.get("event")
-        pay_entity = ((event.get("payload") or {}).get("payment") or {}).get("entity") or {}
-        order_id = pay_entity.get("order_id")
+        payload = event.get("payload") or {}
+        pay_entity = ((payload.get("payment") or {}).get("entity")) or {}
+        order_entity = ((payload.get("order") or {}).get("entity")) or {}
+        order_id = pay_entity.get("order_id") or order_entity.get("id")
         rzp_payment_id = pay_entity.get("id")
 
         if not order_id:
             return {"status": "ignored"}
 
         admin = get_supabase_admin()
-        pay_res = (
-            admin.table("payments")
-            .select("*")
-            .eq("razorpay_order_id", order_id)
-            .maybe_single()
-            .execute()
-        )
-        payment = pay_res.data
+        payment = _fetch_one("payments", {"razorpay_order_id": order_id})
         if not payment:
             return {"status": "order_not_found"}
 
-        if event_type == "payment.captured" and rzp_payment_id:
+        if event_type in ("payment.captured", "order.paid"):
+            if not rzp_payment_id:
+                return {"status": "ignored", "event": event_type}
             _activate_payment_and_grant_entitlement(payment, razorpay_payment_id=rzp_payment_id)
         elif event_type == "payment.failed":
             admin.table("payments").update(
@@ -740,16 +862,10 @@ class BillingService:
 
     @staticmethod
     def mark_payment_failed(body: PaymentFailedRequest, user_id: str) -> PaymentFailedResponse:
-        admin = get_supabase_admin()
-        pay_res = (
-            admin.table("payments")
-            .select("*")
-            .eq("razorpay_order_id", body.razorpay_order_id)
-            .eq("user_id", user_id)
-            .maybe_single()
-            .execute()
+        payment = _fetch_one(
+            "payments",
+            {"razorpay_order_id": body.razorpay_order_id, "user_id": user_id},
         )
-        payment = pay_res.data
         if not payment:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Payment order not found.")
         if payment.get("status") == "paid":

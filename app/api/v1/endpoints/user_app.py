@@ -23,6 +23,7 @@ from app.schemas.auth import (
 )
 from app.schemas.billing import (
     CheckoutConfigResponse,
+    ConfirmPaymentRequest,
     CreateOrderRequest,
     CreateOrderResponse,
     PaymentFailedRequest,
@@ -435,6 +436,15 @@ def user_verify_payment(
 ):
     """Verify Razorpay payment and grant entitlement."""
     return BillingService.verify_payment(body, user_id=user.id)
+
+
+@router.post("/billing/payments/confirm", response_model=VerifyPaymentResponse)
+def user_confirm_payment(
+    body: ConfirmPaymentRequest,
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Confirm a captured Razorpay payment and grant entitlement."""
+    return BillingService.confirm_payment(body, user_id=user.id)
 
 
 @router.post("/billing/payments/failed", response_model=PaymentFailedResponse)

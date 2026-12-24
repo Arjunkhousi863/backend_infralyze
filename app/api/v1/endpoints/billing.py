@@ -9,6 +9,7 @@ from app.schemas.billing import (
     AdminPaymentResponse,
     AdminUserBillingResponse,
     CheckoutConfigResponse,
+    ConfirmPaymentRequest,
     CreateOrderRequest,
     CreateOrderResponse,
     PaymentFailedRequest,
@@ -177,6 +178,15 @@ def verify_razorpay_payment(
 ):
     """Verify Razorpay Checkout HMAC signature and grant time-based version entitlement."""
     return BillingService.verify_payment(body, user_id=user.id)
+
+
+@router.post("/payments/confirm", response_model=VerifyPaymentResponse)
+def confirm_razorpay_payment(
+    body: ConfirmPaymentRequest,
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Confirm a captured Razorpay payment with the Razorpay API and unlock access."""
+    return BillingService.confirm_payment(body, user_id=user.id)
 
 
 @router.post("/payments/failed", response_model=PaymentFailedResponse)

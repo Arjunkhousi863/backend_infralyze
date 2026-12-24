@@ -102,6 +102,11 @@ class VerifyPaymentRequest(BaseModel):
     razorpay_signature: str = Field(..., min_length=1)
 
 
+class ConfirmPaymentRequest(BaseModel):
+    razorpay_order_id: str = Field(..., min_length=1)
+    razorpay_payment_id: Optional[str] = Field(default=None, min_length=1)
+
+
 class PaymentFailedRequest(BaseModel):
     razorpay_order_id: str = Field(..., min_length=1)
     reason: Optional[str] = Field(default=None, max_length=500)
