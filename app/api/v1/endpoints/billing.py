@@ -2,7 +2,8 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from app.core.security import CurrentUser, get_current_user, require_role
+from app.core.permissions import require_permission
+from app.core.security import CurrentUser, get_current_user
 from app.schemas.billing import (
     AdminBillingSummaryResponse,
     AdminEntitlementResponse,
@@ -33,7 +34,7 @@ router = APIRouter(prefix="/billing", tags=["Plans & Razorpay Payments"])
 @router.post("/admin/plans", response_model=PlanResponse)
 def admin_create_plan(
     body: PlanCreateRequest,
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("billing.manage")),
 ):
     """Admin-only: Create a new time-based versioned plan or upgrade plan."""
     return BillingService.create_plan(body, admin_user_id=admin_user.id)
@@ -43,7 +44,7 @@ def admin_create_plan(
 def admin_update_plan(
     plan_id: str,
     body: PlanUpdateRequest,
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("billing.manage")),
 ):
     """Admin-only: Update price, duration_days, unlocked versions, or active status."""
     return BillingService.update_plan(plan_id, body)
@@ -52,7 +53,7 @@ def admin_update_plan(
 @router.get("/admin/plans", response_model=List[PlanResponse])
 def admin_list_all_plans(
     project_category_id: Optional[str] = Query(default=None),
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("billing.view", "billing.manage")),
 ):
     """Admin-only: List all plans (including inactive)."""
     return BillingService.list_plans(
@@ -63,7 +64,7 @@ def admin_list_all_plans(
 @router.delete("/admin/plans/{plan_id}", response_model=PlanDeleteResponse)
 def admin_delete_plan(
     plan_id: str,
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("billing.manage")),
 ):
     """
     Admin-only: delete a billing plan.
@@ -74,7 +75,7 @@ def admin_delete_plan(
 
 @router.get("/admin/summary", response_model=AdminBillingSummaryResponse)
 def admin_billing_summary(
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("billing.view")),
 ):
     """Admin-only: payment totals, revenue, and active/expired plan counts."""
     return BillingService.admin_billing_summary()
@@ -87,7 +88,7 @@ def admin_list_payments(
     plan_id: Optional[str] = Query(default=None),
     limit: Optional[int] = Query(default=None, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("billing.view")),
 ):
     """Admin-only: list Razorpay payments with user, plan, and active/expired status."""
     return BillingService.list_admin_payments(
@@ -102,7 +103,7 @@ def admin_list_payments(
 @router.get("/admin/payments/{payment_id}", response_model=AdminPaymentResponse)
 def admin_get_payment(
     payment_id: str,
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("billing.view")),
 ):
     """Admin-only: one payment with buyer, plan, and entitlement details."""
     return BillingService.get_admin_payment(payment_id)
@@ -116,7 +117,7 @@ def admin_list_entitlements(
     active_only: bool = Query(default=False),
     limit: Optional[int] = Query(default=None, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("billing.view")),
 ):
     """Admin-only: list user plan entitlements and whether each is currently active."""
     return BillingService.list_admin_entitlements(
@@ -132,7 +133,7 @@ def admin_list_entitlements(
 @router.get("/admin/users/{user_id}", response_model=AdminUserBillingResponse)
 def admin_user_billing(
     user_id: str,
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("billing.view")),
 ):
     """Admin-only: one user's purchases, entitlements, and whether plans are active."""
     return BillingService.get_admin_user_billing(user_id)

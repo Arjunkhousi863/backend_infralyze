@@ -2,20 +2,25 @@ from typing import Dict, List, Optional
 
 from fastapi import HTTPException, status
 
+from app.core.permissions import invalidate_role_grants
 from app.core.role_permissions import (
     ASSIGNABLE_ROLES,
     DEFAULT_GRANTS,
+    GUEST_ALLOWED,
     KNOWN_PERMISSIONS,
     PERMISSION_CATALOG,
-    permission_group,
+    PERMISSION_SECTIONS,
 )
 from app.core.supabase import get_supabase_admin
 from app.schemas.role_permissions import (
     MyPermissionsResponse,
     PermissionCatalogItem,
+    PermissionSection,
+    RolePermissionBulkSaveRequest,
     RolePermissionMatrixResponse,
     RolePermissionResetResponse,
     RolePermissionSaveRequest,
+    RolePermissionToggleRequest,
 )
 
 
@@ -48,24 +53,56 @@ def _load_grants() -> Dict[str, List[str]]:
     return grants
 
 
+def _catalog_item(definition: dict, group: str) -> PermissionCatalogItem:
+    name = definition["permission"]
+    return PermissionCatalogItem(
+        permission=name,
+        group=group,
+        label=definition["label"],
+        description=definition["description"],
+        guest_allowed=name in GUEST_ALLOWED,
+    )
+
+
+def _sections() -> List[PermissionSection]:
+    return [
+        PermissionSection(
+            key=section["key"],
+            label=section["label"],
+            description=section["description"],
+            permissions=[_catalog_item(item, section["key"]) for item in section["permissions"]],
+        )
+        for section in PERMISSION_SECTIONS
+    ]
+
+
 def _matrix(grants: Dict[str, List[str]]) -> RolePermissionMatrixResponse:
+    sections = _sections()
     return RolePermissionMatrixResponse(
         roles=list(ASSIGNABLE_ROLES),
-        permissions=[
-            PermissionCatalogItem(permission=name, group=permission_group(name))
-            for name in PERMISSION_CATALOG
-        ],
+        permissions=[item for section in sections for item in section.permissions],
+        sections=sections,
         grants=grants,
     )
 
 
-def _validate_permissions(permissions: List[str]) -> None:
+def _validate_permissions(role: str, permissions: List[str]) -> None:
     unknown = [name for name in permissions if name not in KNOWN_PERMISSIONS]
     if unknown:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Unknown permission: {', '.join(unknown)}",
         )
+    if role == "guest":
+        blocked = [name for name in permissions if name not in GUEST_ALLOWED]
+        if blocked:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "Guests are signed-out visitors and can only be given display options. "
+                    f"Not allowed for guest: {', '.join(blocked)}"
+                ),
+            )
 
 
 def _replace_role(role: str, permissions: List[str]) -> None:
@@ -112,6 +149,8 @@ def _replace_role(role: str, permissions: List[str]) -> None:
                 detail="That role permission already exists.",
             )
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+    finally:
+        invalidate_role_grants()
 
 
 class RolePermissionsService:
@@ -121,8 +160,32 @@ class RolePermissionsService:
 
     @staticmethod
     def save(body: RolePermissionSaveRequest) -> RolePermissionMatrixResponse:
-        _validate_permissions(body.permissions)
+        _validate_permissions(body.role, body.permissions)
         _replace_role(body.role, body.permissions)
+        return _matrix(_load_grants())
+
+    @staticmethod
+    def save_many(body: RolePermissionBulkSaveRequest) -> RolePermissionMatrixResponse:
+        for role, permissions in body.grants.items():
+            _validate_permissions(role, permissions)
+        for role, permissions in body.grants.items():
+            _replace_role(role, permissions)
+        return _matrix(_load_grants())
+
+    @staticmethod
+    def toggle(body: RolePermissionToggleRequest) -> RolePermissionMatrixResponse:
+        _validate_permissions(body.role, [body.permission] if body.granted else [])
+        if body.permission not in KNOWN_PERMISSIONS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unknown permission: {body.permission}",
+            )
+        current = set(_load_grants().get(body.role, []))
+        if body.granted:
+            current.add(body.permission)
+        else:
+            current.discard(body.permission)
+        _replace_role(body.role, sorted(current))
         return _matrix(_load_grants())
 
     @staticmethod

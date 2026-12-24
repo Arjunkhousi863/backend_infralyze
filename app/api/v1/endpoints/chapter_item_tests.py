@@ -3,7 +3,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.core.security import CurrentUser, get_current_user, require_role
+from app.core.permissions import require_permission
+from app.core.security import CurrentUser, get_current_user
 from app.schemas.change_requests import ChangeRequestResponse
 from app.schemas.chapter_item_tests import (
     ChapterItemTestCreateRequest,
@@ -77,7 +78,7 @@ def admin_list_chapter_item_tests(
     item_id: UUID,
     data_version: Optional[int] = Query(default=None, ge=1),
     group_value: Optional[str] = Query(default=None, min_length=1, max_length=200),
-    admin_user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    admin_user: CurrentUser = Depends(require_permission("chapter_item_details.create", "chapter_item_details.edit", "chapter_item_details.delete")),
 ):
     """Admin/maintainer: list linked tests for the item editor."""
     return ChapterItemTestsService.list_for_item(
@@ -94,7 +95,7 @@ def admin_list_chapter_item_tests(
 def admin_list_chapter_item_tests_grouped(
     item_id: UUID,
     data_version: Optional[int] = Query(default=None, ge=1),
-    admin_user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    admin_user: CurrentUser = Depends(require_permission("chapter_item_details.create", "chapter_item_details.edit", "chapter_item_details.delete")),
 ):
     """Admin/maintainer: grouped view for the two-column editor."""
     return ChapterItemTestsService.list_grouped(
@@ -110,7 +111,7 @@ def admin_list_chapter_item_tests_grouped(
 def admin_create_chapter_item_test(
     item_id: UUID,
     body: ChapterItemTestCreateRequest,
-    user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    user: CurrentUser = Depends(require_permission("chapter_item_details.create")),
 ):
     """
     Admin: add one test card immediately.
@@ -127,7 +128,7 @@ def admin_create_chapter_item_test(
 def admin_replace_chapter_item_tests(
     item_id: UUID,
     body: ChapterItemTestReplaceRequest,
-    user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    user: CurrentUser = Depends(require_permission("chapter_item_details.edit")),
 ):
     """
     Admin: replace the full set of linked tests for the item (editor save-all).
@@ -144,7 +145,7 @@ def admin_update_chapter_item_test(
     item_id: UUID,
     link_id: UUID,
     body: ChapterItemTestUpdateRequest,
-    user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    user: CurrentUser = Depends(require_permission("chapter_item_details.edit")),
 ):
     """
     Admin: update frequency / reference / acceptance_criteria / remark / sort_order.
@@ -161,7 +162,7 @@ def admin_update_chapter_item_test(
 def admin_delete_chapter_item_test(
     item_id: UUID,
     link_id: UUID,
-    user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    user: CurrentUser = Depends(require_permission("chapter_item_details.delete")),
 ):
     """
     Admin: remove one linked test card.

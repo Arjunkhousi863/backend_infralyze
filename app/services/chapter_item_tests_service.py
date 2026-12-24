@@ -393,7 +393,7 @@ class ChapterItemTestsService:
             "data_version": body.data_version or int(item.get("data_version") or 1),
         }
 
-        if user.role == "maintainer":
+        if user.role != "admin":
             from app.core.change_review import queue_if_maintainer
 
             queued = queue_if_maintainer(
@@ -435,7 +435,7 @@ class ChapterItemTestsService:
                 detail="Provide at least one field to update.",
             )
 
-        if user.role == "maintainer":
+        if user.role != "admin":
             from app.core.change_review import queue_if_maintainer
 
             queued = queue_if_maintainer(
@@ -469,7 +469,7 @@ class ChapterItemTestsService:
     @staticmethod
     def delete(link_id: str, user: CurrentUser):
         current = ChapterItemTestsService.get_by_id(link_id)
-        if user.role == "maintainer":
+        if user.role != "admin":
             from app.core.change_review import queue_if_maintainer
 
             queued = queue_if_maintainer(
@@ -536,7 +536,7 @@ class ChapterItemTestsService:
         except Exception as exc:
             _raise_write_error(exc)
 
-        if user.role == "maintainer":
+        if user.role != "admin":
             # Divert path files a pending replace request; return that row.
             admin = get_supabase_admin()
             try:

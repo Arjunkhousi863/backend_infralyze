@@ -4,7 +4,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 
 from app.core.change_review import queue_if_maintainer
-from app.core.security import CurrentUser, get_current_user, require_role
+from app.core.permissions import require_permission
+from app.core.security import CurrentUser, get_current_user
 from app.schemas.acceptance_criteria import (
     AcceptanceCriteriaCreateRequest,
     AcceptanceCriteriaDeleteResponse,
@@ -25,7 +26,7 @@ def admin_list_acceptance_criteria(
     data_version: Optional[int] = Query(default=None, ge=1),
     limit: Optional[int] = Query(default=None, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    admin_user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    admin_user: CurrentUser = Depends(require_permission("acceptance_criteria.access")),
 ):
     """Admin/maintainer: list acceptance criteria newest first."""
     return AcceptanceCriteriaService.list_all(
@@ -39,7 +40,7 @@ def admin_list_acceptance_criteria(
 @router.get("/admin/{criteria_id}", response_model=AcceptanceCriteriaResponse)
 def admin_get_acceptance_criteria(
     criteria_id: UUID,
-    admin_user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    admin_user: CurrentUser = Depends(require_permission("acceptance_criteria.access")),
 ):
     """Admin/maintainer: get one acceptance criteria record."""
     return AcceptanceCriteriaService.get_by_id(str(criteria_id))
@@ -51,7 +52,7 @@ def admin_get_acceptance_criteria(
 )
 def admin_create_acceptance_criteria(
     body: AcceptanceCriteriaCreateRequest,
-    user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    user: CurrentUser = Depends(require_permission("acceptance_criteria.create")),
 ):
     """
     Admin: create immediately.
@@ -78,7 +79,7 @@ def admin_create_acceptance_criteria(
 def admin_update_acceptance_criteria(
     criteria_id: UUID,
     body: AcceptanceCriteriaUpdateRequest,
-    user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    user: CurrentUser = Depends(require_permission("acceptance_criteria.edit")),
 ):
     """
     Admin: update immediately.
@@ -104,7 +105,7 @@ def admin_update_acceptance_criteria(
 )
 def admin_delete_acceptance_criteria(
     criteria_id: UUID,
-    user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    user: CurrentUser = Depends(require_permission("acceptance_criteria.delete")),
 ):
     """
     Admin: delete immediately.

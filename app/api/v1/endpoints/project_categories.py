@@ -3,7 +3,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 
-from app.core.security import CurrentUser, require_role
+from app.core.permissions import require_permission, require_write_permission
+from app.core.security import CurrentUser
 from app.schemas.project_categories import (
     ProjectCategoryCreateRequest,
     ProjectCategoryDeleteResponse,
@@ -23,7 +24,7 @@ def list_project_categories():
 
 @router.get("/admin", response_model=List[ProjectCategoryResponse])
 def admin_list_project_categories(
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("sor_categories.manage")),
 ):
     """Admin-only: list all project categories."""
     return ProjectCategoriesService.list_all()
@@ -32,7 +33,7 @@ def admin_list_project_categories(
 @router.get("/admin/{category_id}", response_model=ProjectCategoryResponse)
 def admin_get_project_category(
     category_id: UUID,
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("sor_categories.manage")),
 ):
     """Admin-only: get one project category."""
     return ProjectCategoriesService.get_by_id(str(category_id))
@@ -46,7 +47,7 @@ async def admin_create_project_category(
     coming_soon: bool = Form(default=False),
     icon: str = Form(default="ruler"),
     image: Optional[UploadFile] = File(default=None),
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_write_permission("sor_categories.manage")),
 ):
     """
     Admin-only: create a project category.
@@ -73,7 +74,7 @@ async def admin_update_project_category(
     icon: Optional[str] = Form(default=None),
     clear_image: bool = Form(default=False),
     image: Optional[UploadFile] = File(default=None),
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_write_permission("sor_categories.manage")),
 ):
     """
     Admin-only: update a project category.
@@ -97,7 +98,7 @@ async def admin_update_project_category(
 @router.delete("/admin/{category_id}", response_model=ProjectCategoryDeleteResponse)
 def admin_delete_project_category(
     category_id: UUID,
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_write_permission("sor_categories.manage")),
 ):
     """Admin-only: delete a project category and its image from storage if present."""
     return ProjectCategoriesService.delete(str(category_id))

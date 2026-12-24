@@ -2,7 +2,8 @@ from typing import List
 
 from fastapi import APIRouter, Depends, Query
 
-from app.core.security import CurrentUser, get_current_user, require_role
+from app.core.permissions import require_permission
+from app.core.security import CurrentUser, get_current_user
 from app.schemas.analytics import (
     ContentAnalyticsResponse,
     DashboardResponse,
@@ -38,7 +39,7 @@ def track_page_view(
 
 @router.get("/admin/dashboard", response_model=DashboardResponse)
 def admin_dashboard(
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("analytics.view")),
 ):
     """
     High-level dashboard numbers for charts:
@@ -50,7 +51,7 @@ def admin_dashboard(
 
 @router.get("/admin/content", response_model=ContentAnalyticsResponse)
 def admin_content_analytics(
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("analytics.view")),
 ):
     """
     Content tab: totals plus breakdowns for circulars, codes, and tests
@@ -63,7 +64,7 @@ def admin_content_analytics(
 def admin_user_activity(
     days: int = Query(default=7, ge=1, le=365),
     recent_limit: int = Query(default=50, ge=1, le=200),
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("analytics.view")),
 ):
     """
     User activity tab: total users, admins, sign-ins and active users in the
@@ -78,7 +79,7 @@ def admin_page_activity(
     views_days: int = Query(default=7, ge=1, le=365),
     top_limit: int = Query(default=15, ge=1, le=100),
     recent_limit: int = Query(default=50, ge=1, le=200),
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("analytics.view")),
 ):
     """
     Page activity tab: page views summary, most visited pages, most active users,
@@ -96,7 +97,7 @@ def admin_page_activity(
 def admin_top_pages(
     days: int = Query(default=30, ge=1, le=365),
     limit: int = Query(default=15, ge=1, le=100),
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("analytics.view")),
 ):
     """Most visited pages in the selected window (path, views, unique users)."""
     return AnalyticsService.top_pages(days=days, limit=limit)
@@ -106,7 +107,7 @@ def admin_top_pages(
 def admin_top_users(
     days: int = Query(default=30, ge=1, le=365),
     limit: int = Query(default=15, ge=1, le=100),
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("analytics.view")),
 ):
     """Most active users by page views in the selected window."""
     return AnalyticsService.top_users(days=days, limit=limit)
@@ -116,7 +117,7 @@ def admin_top_users(
 def admin_recent_page_views(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("analytics.view")),
 ):
     """Recent page views table (user, page, visited_at)."""
     return AnalyticsService.recent_page_views(limit=limit, offset=offset)
@@ -126,7 +127,7 @@ def admin_recent_page_views(
 def admin_recent_sign_ins(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("analytics.view")),
 ):
     """Recent sign-ins table (user, method, device, signed_in_at)."""
     return AnalyticsService.recent_sign_ins(limit=limit, offset=offset)

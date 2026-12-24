@@ -3,7 +3,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 
-from app.core.security import CurrentUser, get_optional_current_user, require_role
+from app.core.permissions import require_permission, require_write_permission
+from app.core.security import CurrentUser, get_optional_current_user
 from app.schemas.feedback import (
     FeedbackCreateRequest,
     FeedbackDeleteResponse,
@@ -35,7 +36,7 @@ def admin_list_feedback(
     type: Optional[FeedbackType] = Query(default=None, alias="type"),
     limit: Optional[int] = Query(default=None, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("feedback.view", "feedback.manage")),
 ):
     """Admin-only: list feedback requests, newest first. Filter by status or type."""
     return FeedbackService.list_all(
@@ -50,7 +51,7 @@ def admin_list_feedback(
 def admin_update_feedback(
     feedback_id: UUID,
     body: FeedbackUpdateRequest,
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_write_permission("feedback.manage")),
 ):
     """Admin-only: set status to new, read, or resolved."""
     return FeedbackService.update_status(str(feedback_id), body)
@@ -59,7 +60,7 @@ def admin_update_feedback(
 @router.delete("/admin/{feedback_id}", response_model=FeedbackDeleteResponse)
 def admin_delete_feedback(
     feedback_id: UUID,
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_write_permission("feedback.manage")),
 ):
     """Admin-only: delete a feedback request."""
     return FeedbackService.delete(str(feedback_id))

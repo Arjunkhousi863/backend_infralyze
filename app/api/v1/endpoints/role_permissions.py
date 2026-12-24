@@ -6,9 +6,11 @@ from app.core.security import CurrentUser, get_current_user, require_role
 from app.schemas.role_permissions import (
     AssignableRole,
     MyPermissionsResponse,
+    RolePermissionBulkSaveRequest,
     RolePermissionMatrixResponse,
     RolePermissionResetResponse,
     RolePermissionSaveRequest,
+    RolePermissionToggleRequest,
 )
 from app.services.role_permissions_service import RolePermissionsService
 
@@ -40,6 +42,27 @@ def admin_save_role_permissions(
     Send an empty list to remove every permission from the role.
     """
     return RolePermissionsService.save(body)
+
+
+@router.put("/admin/bulk", response_model=RolePermissionMatrixResponse)
+def admin_bulk_save_role_permissions(
+    body: RolePermissionBulkSaveRequest,
+    admin_user: CurrentUser = Depends(require_role("admin")),
+):
+    """
+    Admin-only: save several roles in one request (the whole matrix "Save" button).
+    Body: {"grants": {"viewer": [...], "consumer": [...]}}. Omitted roles are unchanged.
+    """
+    return RolePermissionsService.save_many(body)
+
+
+@router.patch("/admin/toggle", response_model=RolePermissionMatrixResponse)
+def admin_toggle_role_permission(
+    body: RolePermissionToggleRequest,
+    admin_user: CurrentUser = Depends(require_role("admin")),
+):
+    """Admin-only: turn one permission on or off for one role (single checkbox click)."""
+    return RolePermissionsService.toggle(body)
 
 
 @router.post("/admin/reset", response_model=RolePermissionResetResponse)

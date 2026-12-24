@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 
-from app.core.security import CurrentUser, require_role
+from app.core.security import CurrentUser, get_current_user, require_role
 from app.schemas.change_requests import (
     REVIEWABLE_TABLES,
     ChangeAction,
@@ -20,7 +20,7 @@ router = APIRouter(prefix="/change-requests", tags=["Change Requests"])
 
 @router.get("/tables", response_model=List[str])
 def list_reviewable_tables(
-    user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    user: CurrentUser = Depends(get_current_user),
 ):
     """Tables that can be proposed through the change-request approval flow."""
     return list(REVIEWABLE_TABLES)
@@ -35,7 +35,7 @@ def list_change_requests(
     mine: bool = Query(default=False),
     limit: Optional[int] = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    user: CurrentUser = Depends(get_current_user),
 ):
     """
     List change requests.
@@ -57,7 +57,7 @@ def list_change_requests(
 @router.get("/{change_id}", response_model=ChangeRequestResponse)
 def get_change_request(
     change_id: UUID,
-    user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    user: CurrentUser = Depends(get_current_user),
 ):
     """Get one change request. Maintainers may only read their own."""
     return ChangeRequestsService.get_by_id(str(change_id), user)
@@ -66,7 +66,7 @@ def get_change_request(
 @router.post("", response_model=ChangeRequestResponse, status_code=201)
 def create_change_request(
     body: ChangeRequestCreateRequest,
-    user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    user: CurrentUser = Depends(get_current_user),
 ):
     """
     File a pending change request.
@@ -112,7 +112,7 @@ def undo_change_request(
 @router.delete("/{change_id}", response_model=ChangeRequestDeleteResponse)
 def cancel_change_request(
     change_id: UUID,
-    user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    user: CurrentUser = Depends(get_current_user),
 ):
     """Cancel a pending change request (requester or admin)."""
     return ChangeRequestsService.cancel(str(change_id), user)

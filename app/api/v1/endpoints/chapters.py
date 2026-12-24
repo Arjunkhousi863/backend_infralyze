@@ -4,7 +4,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 
 from app.core.change_review import queue_if_maintainer
-from app.core.security import CurrentUser, get_current_user, require_role
+from app.core.permissions import require_permission
+from app.core.security import CurrentUser, get_current_user
 from app.schemas.change_requests import ChangeRequestResponse
 from app.schemas.chapters import (
     ChapterCreateRequest,
@@ -26,7 +27,7 @@ def admin_list_chapters(
     search: Optional[str] = Query(default=None, min_length=1, max_length=200),
     limit: Optional[int] = Query(default=None, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    admin_user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    admin_user: CurrentUser = Depends(require_permission("chapters.create", "chapters.edit", "chapters.delete", "chapters.manage")),
 ):
     """
     Admin/maintainer: list chapters for the screen opened after selecting a project category.
@@ -45,7 +46,7 @@ def admin_list_chapters(
 @router.get("/admin/{chapter_id}", response_model=ChapterResponse)
 def admin_get_chapter(
     chapter_id: UUID,
-    admin_user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    admin_user: CurrentUser = Depends(require_permission("chapters.create", "chapters.edit", "chapters.delete", "chapters.manage")),
 ):
     """Admin/maintainer: get one chapter."""
     return ChaptersService.get_by_id(str(chapter_id))
@@ -54,7 +55,7 @@ def admin_get_chapter(
 @router.post("/admin", response_model=Union[ChapterResponse, ChangeRequestResponse])
 def admin_create_chapter(
     body: ChapterCreateRequest,
-    user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    user: CurrentUser = Depends(require_permission("chapters.create", "chapters.manage")),
 ):
     """
     Admin: create immediately.
@@ -81,7 +82,7 @@ def admin_create_chapter(
 def admin_update_chapter(
     chapter_id: UUID,
     body: ChapterUpdateRequest,
-    user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    user: CurrentUser = Depends(require_permission("chapters.edit", "chapters.manage")),
 ):
     """
     Admin: update immediately.
@@ -107,7 +108,7 @@ def admin_update_chapter(
 )
 def admin_delete_chapter(
     chapter_id: UUID,
-    user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    user: CurrentUser = Depends(require_permission("chapters.delete", "chapters.manage")),
 ):
     """
     Admin: delete immediately.

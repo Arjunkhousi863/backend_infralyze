@@ -5,7 +5,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from pydantic import ValidationError
 
-from app.core.security import CurrentUser, get_current_user, require_role
+from app.core.permissions import require_permission, require_write_permission
+from app.core.security import CurrentUser, get_current_user
 from app.schemas.circulars import (
     CircularCreateRequest,
     CircularDeleteResponse,
@@ -43,7 +44,7 @@ def admin_list_circulars(
     data_version: Optional[int] = Query(default=None, ge=1),
     limit: Optional[int] = Query(default=None, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("circulars.create", "circulars.edit", "circulars.delete")),
 ):
     """Admin-only: list circulars newest first, including file URLs for viewing and download."""
     return CircularsService.list_all(
@@ -59,7 +60,7 @@ def admin_list_circulars(
 @router.get("/admin/{circular_id}", response_model=CircularResponse)
 def admin_get_circular(
     circular_id: UUID,
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("circulars.create", "circulars.edit", "circulars.delete")),
 ):
     """Admin-only: get one circular, including file URLs for viewing and download."""
     return CircularsService.get_by_id(str(circular_id))
@@ -75,7 +76,7 @@ async def admin_create_circular(
     notify_push: bool = Form(default=False),
     data_version: int = Form(default=1),
     file: UploadFile = File(...),
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_write_permission("circulars.create")),
 ):
     """
     Admin-only: create a circular.
@@ -108,7 +109,7 @@ async def admin_update_circular(
     notify_push: Optional[bool] = Form(default=None),
     data_version: Optional[int] = Form(default=None),
     file: Optional[UploadFile] = File(default=None),
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_write_permission("circulars.edit")),
 ):
     """
     Admin-only: update circular fields.
@@ -137,7 +138,7 @@ async def admin_update_circular(
 @router.delete("/admin/{circular_id}", response_model=CircularDeleteResponse)
 def admin_delete_circular(
     circular_id: UUID,
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_write_permission("circulars.delete")),
 ):
     """Admin-only: delete a circular and its PDF from storage."""
     return CircularsService.delete(str(circular_id))

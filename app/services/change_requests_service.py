@@ -4,6 +4,8 @@ from uuid import uuid4
 
 from fastapi import HTTPException, status
 
+from app.core.permissions import has_permission
+from app.core.role_permissions import TABLE_WRITE_PERMISSIONS
 from app.core.security import CurrentUser
 from app.core.supabase import get_supabase_admin, get_supabase_user_client
 from app.schemas.change_requests import (
@@ -205,14 +207,16 @@ class ChangeRequestsService:
         body: ChangeRequestCreateRequest,
         user: CurrentUser,
     ) -> ChangeRequestResponse:
-        if user.role not in ("admin", "maintainer"):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only maintainers and admins can file change requests.",
-            )
-
         table_name = body.table_name
         action = body.action
+        if user.role != "admin":
+            allowed = TABLE_WRITE_PERMISSIONS.get(table_name, {}).get(action, ())
+            if not allowed or not has_permission(user.role, *allowed):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Your role cannot propose {action} on {table_name}.",
+                )
+
         record_id = body.record_id
         old_data = body.old_data
         new_data = body.new_data

@@ -3,7 +3,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 
-from app.core.security import CurrentUser, require_role
+from app.core.permissions import require_permission, require_write_permission
+from app.core.security import CurrentUser
 from app.schemas.labs import (
     LabCreateRequest,
     LabDeleteResponse,
@@ -25,7 +26,7 @@ def admin_list_labs(
     search: Optional[str] = Query(default=None, min_length=1, max_length=200),
     limit: Optional[int] = Query(default=None, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("labs.create", "labs.edit", "labs.delete")),
 ):
     """Admin-only: list labs by admin sort_order."""
     return LabsService.list_all(
@@ -39,7 +40,7 @@ def admin_list_labs(
 @router.put("/admin/reorder", response_model=List[LabResponse])
 def admin_reorder_labs(
     body: LabReorderRequest,
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_write_permission("labs.edit")),
 ):
     """
     Admin-only: save the display order of labs.
@@ -51,7 +52,7 @@ def admin_reorder_labs(
 @router.get("/admin/{lab_id}", response_model=LabResponse)
 def admin_get_lab(
     lab_id: UUID,
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("labs.create", "labs.edit", "labs.delete")),
 ):
     """Admin-only: get one lab."""
     return LabsService.get_by_id(str(lab_id))
@@ -69,7 +70,7 @@ async def admin_create_lab(
     description: Optional[str] = Form(default=None),
     map_url: Optional[str] = Form(default=None),
     logo: Optional[UploadFile] = File(default=None),
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_write_permission("labs.create")),
 ):
     """
     Admin-only: create a lab.
@@ -104,7 +105,7 @@ async def admin_update_lab(
     map_url: Optional[str] = Form(default=None),
     clear_logo: bool = Form(default=False),
     logo: Optional[UploadFile] = File(default=None),
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_write_permission("labs.edit")),
 ):
     """
     Admin-only: update a lab.
@@ -133,7 +134,7 @@ async def admin_update_lab(
 @router.delete("/admin/{lab_id}", response_model=LabDeleteResponse)
 def admin_delete_lab(
     lab_id: UUID,
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_write_permission("labs.delete")),
 ):
     """Admin-only: delete a lab and its logo from storage if present."""
     return LabsService.delete(str(lab_id))

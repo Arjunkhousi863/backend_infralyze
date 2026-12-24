@@ -3,7 +3,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 
-from app.core.security import CurrentUser, get_current_user, get_optional_current_user, require_role
+from app.core.permissions import require_permission, require_write_permission
+from app.core.security import CurrentUser, get_current_user, get_optional_current_user
 from app.schemas.quiz import (
     QuizAttemptSummary,
     QuizQuestionAdminResponse,
@@ -104,7 +105,7 @@ def list_my_quiz_attempts(
 # ---------- Admin ----------
 
 @router.get("/admin/settings", response_model=QuizSettingsResponse)
-def admin_get_quiz_settings(admin_user: CurrentUser = Depends(require_role("admin"))):
+def admin_get_quiz_settings(admin_user: CurrentUser = Depends(require_permission("quiz_settings.view", "quiz_settings.edit"))):
     """Admin-only: view quiz settings including questions_per_test."""
     return QuizService.get_settings(include_available_count=True)
 
@@ -112,7 +113,7 @@ def admin_get_quiz_settings(admin_user: CurrentUser = Depends(require_role("admi
 @router.patch("/admin/settings", response_model=QuizSettingsResponse)
 def admin_update_quiz_settings(
     body: QuizSettingsUpdateRequest,
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("quiz_settings.edit")),
 ):
     """Admin-only: set title/description and how many questions each test uses (e.g. 10 or 15)."""
     return QuizService.update_settings(body)
@@ -123,7 +124,7 @@ def admin_list_questions(
     search: Optional[str] = Query(default=None),
     limit: Optional[int] = Query(default=None, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("quiz_questions.manage")),
 ):
     """Admin-only: list all quiz questions including correct answers."""
     return QuizService.admin_list_questions(limit=limit, offset=offset, search=search)
@@ -132,7 +133,7 @@ def admin_list_questions(
 @router.get("/admin/questions/{question_id}", response_model=QuizQuestionAdminResponse)
 def admin_get_question(
     question_id: UUID,
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("quiz_questions.manage")),
 ):
     """Admin-only: get one question with answer key."""
     return QuizService.admin_get_question(str(question_id))
@@ -141,7 +142,7 @@ def admin_get_question(
 @router.post("/admin/questions", response_model=QuizQuestionAdminResponse)
 def admin_create_question(
     body: QuizQuestionCreateRequest,
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_write_permission("quiz_questions.manage")),
 ):
     """Admin-only: create a question. Exactly 4 options; correct_option is 0-3."""
     return QuizService.admin_create_question(body)
@@ -151,7 +152,7 @@ def admin_create_question(
 def admin_update_question(
     question_id: UUID,
     body: QuizQuestionUpdateRequest,
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_write_permission("quiz_questions.manage")),
 ):
     """Admin-only: update a quiz question."""
     return QuizService.admin_update_question(str(question_id), body)
@@ -160,7 +161,7 @@ def admin_update_question(
 @router.delete("/admin/questions/{question_id}", response_model=QuizQuestionDeleteResponse)
 def admin_delete_question(
     question_id: UUID,
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_write_permission("quiz_questions.manage")),
 ):
     """Admin-only: delete a quiz question."""
     return QuizService.admin_delete_question(str(question_id))
@@ -170,7 +171,7 @@ def admin_delete_question(
 def admin_list_attempts(
     limit: Optional[int] = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    admin_user: CurrentUser = Depends(require_role("admin")),
+    admin_user: CurrentUser = Depends(require_permission("quiz_attempts.view")),
 ):
     """Admin-only: list quiz attempts newest first."""
     return QuizService.admin_list_attempts(limit=limit, offset=offset)

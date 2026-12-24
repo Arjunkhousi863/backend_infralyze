@@ -4,7 +4,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends
 
 from app.core.change_review import queue_if_maintainer
-from app.core.security import CurrentUser, require_role
+from app.core.permissions import require_permission
+from app.core.security import CurrentUser
 from app.schemas.change_requests import ChangeRequestResponse
 from app.schemas.important_links import (
     ImportantLinkCreateRequest,
@@ -29,7 +30,7 @@ def list_important_links():
 
 @router.get("/admin", response_model=List[ImportantLinkResponse])
 def admin_list_important_links(
-    admin_user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    admin_user: CurrentUser = Depends(require_permission("important_links.manage")),
 ):
     """Admin/maintainer: list all important links ordered by sort_order."""
     return ImportantLinksService.list_all()
@@ -38,7 +39,7 @@ def admin_list_important_links(
 @router.get("/admin/{link_id}", response_model=ImportantLinkResponse)
 def admin_get_important_link(
     link_id: UUID,
-    admin_user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    admin_user: CurrentUser = Depends(require_permission("important_links.manage")),
 ):
     """Admin/maintainer: get one important link by id."""
     return ImportantLinksService.get_by_id(str(link_id))
@@ -50,7 +51,7 @@ def admin_get_important_link(
 )
 def admin_create_important_link(
     body: ImportantLinkCreateRequest,
-    user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    user: CurrentUser = Depends(require_permission("important_links.manage")),
 ):
     """
     Admin: create immediately.
@@ -75,7 +76,7 @@ def admin_create_important_link(
 def admin_update_important_link(
     link_id: UUID,
     body: ImportantLinkUpdateRequest,
-    user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    user: CurrentUser = Depends(require_permission("important_links.manage")),
 ):
     """
     Admin: update immediately.
@@ -101,7 +102,7 @@ def admin_update_important_link(
 )
 def admin_delete_important_link(
     link_id: UUID,
-    user: CurrentUser = Depends(require_role("admin", "maintainer")),
+    user: CurrentUser = Depends(require_permission("important_links.manage")),
 ):
     """
     Admin: delete immediately.

@@ -4,10 +4,16 @@ from typing import Any, Dict, Optional
 
 from fastapi import HTTPException, status
 
+from app.core.permissions import can_bypass_review
 from app.core.security import CurrentUser
 from app.core.supabase import get_supabase_admin, get_supabase_user_client
 from app.schemas.change_requests import ChangeRequestCreateRequest, ChangeRequestResponse
 from app.services.change_requests_service import ChangeRequestsService
+
+
+def needs_review(user: CurrentUser) -> bool:
+    """Writes by this user must wait for admin approval."""
+    return user.role != "admin" and not can_bypass_review(user)
 
 
 def queue_if_maintainer(
@@ -21,17 +27,14 @@ def queue_if_maintainer(
     summary: Optional[str] = None,
 ) -> Optional[ChangeRequestResponse]:
     """
-    Admins return None so the caller applies the write immediately.
-    Maintainers attempt the write with their JWT so divert_for_review files a
-    pending change_requests row (full row snapshot) and cancels the write.
+    Admins and roles with changes.bypass_review return None so the caller
+    applies the write immediately.
+    Any other role (the endpoint has already checked its permission) attempts
+    the write with its JWT so divert_for_review files a pending change_requests
+    row (full row snapshot) and cancels the write.
     """
-    if user.role == "admin":
+    if not needs_review(user):
         return None
-    if user.role != "maintainer":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only maintainers and admins can modify this resource.",
-        )
 
     client = get_supabase_user_client(user.access_token)
     admin = get_supabase_admin()
