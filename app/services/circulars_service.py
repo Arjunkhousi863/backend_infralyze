@@ -1,6 +1,8 @@
 import json
 import re
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -18,6 +20,13 @@ from app.schemas.circulars import (
 CIRCULARS_BUCKET = "circulars"
 MAX_PDF_BYTES = 20 * 1024 * 1024  # 20 MB
 SIGNED_URL_TTL_SECONDS = 3600
+# Must stay well below SIGNED_URL_TTL_SECONDS so cached URLs remain valid after being served.
+SIGNED_URL_CACHE_SECONDS = 50 * 60
+SIGNED_URL_CACHE_MAX = 5000
+
+_signed_url_cache: Dict[Tuple[str, bool], Tuple[str, float]] = {}
+_signed_url_cache_lock = threading.Lock()
+_signing_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="circular-sign")
 
 
 def _parse_dt(value: Any) -> datetime:
@@ -64,9 +73,41 @@ def _normalize_signed_url(signed: Optional[str]) -> Optional[str]:
     return f"{base}/storage/v1/{signed.lstrip('/')}"
 
 
+def _cached_url(file_path: str, download: bool) -> Optional[str]:
+    entry = _signed_url_cache.get((file_path, download))
+    if entry is None or entry[1] <= time.monotonic():
+        return None
+    return entry[0]
+
+
+def _cache_url(file_path: str, download: bool, url: Optional[str]) -> None:
+    if not url:
+        return
+    with _signed_url_cache_lock:
+        if len(_signed_url_cache) >= SIGNED_URL_CACHE_MAX:
+            now = time.monotonic()
+            for key in [k for k, (_, exp) in _signed_url_cache.items() if exp <= now]:
+                _signed_url_cache.pop(key, None)
+            if len(_signed_url_cache) >= SIGNED_URL_CACHE_MAX:
+                _signed_url_cache.clear()
+        _signed_url_cache[(file_path, download)] = (
+            url,
+            time.monotonic() + SIGNED_URL_CACHE_SECONDS,
+        )
+
+
 def _signed_url(file_path: Optional[str], *, download: bool = False) -> Optional[str]:
     if not file_path:
         return None
+    cached = _cached_url(file_path, download)
+    if cached:
+        return cached
+    url = _create_signed_url(file_path, download=download)
+    _cache_url(file_path, download, url)
+    return url
+
+
+def _create_signed_url(file_path: str, *, download: bool = False) -> Optional[str]:
     admin = get_supabase_admin()
     options = {"download": True} if download else None
     try:
@@ -87,31 +128,47 @@ def _signed_url_map(paths: List[str], *, download: bool = False) -> Dict[str, Op
     unique = [path for path in dict.fromkeys(paths) if path]
     if not unique:
         return {}
-    if len(unique) == 1:
-        return {unique[0]: _signed_url(unique[0], download=download)}
+
+    mapping: Dict[str, Optional[str]] = {}
+    missing: List[str] = []
+    for path in unique:
+        cached = _cached_url(path, download)
+        if cached:
+            mapping[path] = cached
+        else:
+            missing.append(path)
+    if not missing:
+        return mapping
+    if len(missing) == 1:
+        mapping[missing[0]] = _signed_url(missing[0], download=download)
+        return mapping
 
     admin = get_supabase_admin()
     options = {"download": True} if download else None
-    mapping: Dict[str, Optional[str]] = {}
     try:
         rows = admin.storage.from_(CIRCULARS_BUCKET).create_signed_urls(
-            unique,
+            missing,
             SIGNED_URL_TTL_SECONDS,
             options,
         )
     except Exception:
-        return {path: _signed_url(path, download=download) for path in unique}
+        for path in missing:
+            mapping[path] = _signed_url(path, download=download)
+        return mapping
 
     for index, item in enumerate(rows or []):
         if not isinstance(item, dict):
             continue
-        path = item.get("path") or (unique[index] if index < len(unique) else None)
+        path = item.get("path") or (missing[index] if index < len(missing) else None)
         if not path:
             continue
         signed = item.get("signedURL") or item.get("signedUrl") or item.get("signed_url")
-        mapping[str(path)] = _normalize_signed_url(signed)
-    for path in unique:
-        mapping.setdefault(path, _signed_url(path, download=download))
+        url = _normalize_signed_url(signed)
+        mapping[str(path)] = url
+        _cache_url(str(path), download, url)
+    for path in missing:
+        if path not in mapping:
+            mapping[path] = _signed_url(path, download=download)
     return mapping
 
 
@@ -328,8 +385,9 @@ class CircularsService:
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
         paths = [row.get("file_path") or "" for row in rows]
+        download_future = _signing_pool.submit(_signed_url_map, paths, download=True)
         view_urls = _signed_url_map(paths)
-        download_urls = _signed_url_map(paths, download=True)
+        download_urls = download_future.result()
         return [
             _to_response(
                 row,

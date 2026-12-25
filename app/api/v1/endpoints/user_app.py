@@ -42,6 +42,7 @@ from app.schemas.chapter_items import ChapterItemResponse, ChapterItemTestRespon
 from app.schemas.chapters import ChapterResponse
 from app.schemas.circular_refs import CircularRefResponse
 from app.schemas.circulars import CircularResponse
+from app.schemas.material_tests import MaterialTestsResponse
 from app.schemas.project_categories import ProjectCategoryResponse
 from app.schemas.quiz import QuizAttemptSummary, QuizResultResponse
 from app.schemas.role_permissions import MyPermissionsResponse
@@ -59,6 +60,7 @@ from app.services.circular_refs_service import (
     circular_issuers_service,
 )
 from app.services.circulars_service import CircularsService
+from app.services.material_tests_service import MaterialTestsService
 from app.services.project_categories_service import ProjectCategoriesService
 from app.services.quiz_service import QuizService
 from app.services.role_permissions_service import RolePermissionsService
@@ -349,6 +351,27 @@ def user_list_test_types(user: CurrentUser = Depends(get_current_user)):
 def user_list_standard_test_materials():
     """Public: standard test materials only (is_standard=true). No login required."""
     return test_materials_service.list_all(is_standard=True)
+
+
+@router.get("/material-tests", response_model=MaterialTestsResponse)
+def user_list_material_tests(
+    material: Optional[str] = Query(default=None, min_length=1, max_length=200),
+    material_id: Optional[UUID] = Query(default=None),
+    data_version: Optional[int] = Query(default=None, ge=1),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """
+    All tests for one standard material in a single call, for the
+    construction-materials screen. Pass material (name) or material_id.
+    Frequency / acceptance criteria / reference are merged across every SOR
+    chapter item linked to the material; catalog tests with no SOR link are
+    appended with those fields empty. Non-standard materials return no tests.
+    """
+    return MaterialTestsService.list_for_material(
+        material=material,
+        material_id=str(material_id) if material_id else None,
+        data_version=data_version,
+    )
 
 
 @router.get("/test-materials", response_model=List[TestMaterialResponse])

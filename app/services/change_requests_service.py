@@ -15,6 +15,7 @@ from app.schemas.change_requests import (
     ChangeRequestRejectRequest,
     ChangeRequestResponse,
 )
+from app.services.test_refs_service import invalidate_list_caches
 
 
 def _ensure_insert_defaults(new_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -306,6 +307,7 @@ class ChangeRequestsService:
             client.rpc("apply_change", {"p_id": change_id}).execute()
         except Exception as exc:
             _raise_rpc_error(exc)
+        invalidate_list_caches()
         return ChangeRequestsService.get_by_id(change_id, admin_user)
 
     @staticmethod
@@ -339,6 +341,7 @@ class ChangeRequestsService:
             client.rpc("undo_change", {"p_id": change_id}).execute()
         except Exception as exc:
             _raise_rpc_error(exc)
+        invalidate_list_caches()
         return ChangeRequestsService.get_by_id(change_id, admin_user)
 
     @staticmethod

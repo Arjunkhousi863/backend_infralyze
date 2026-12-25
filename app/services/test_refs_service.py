@@ -1,5 +1,7 @@
+import threading
+import time
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from fastapi import HTTPException, status
 
@@ -17,6 +19,9 @@ from app.schemas.test_refs import (
 TestRefCreateBody = Union[TestRefCreateRequest, TestMaterialCreateRequest]
 TestRefUpdateBody = Union[TestRefUpdateRequest, TestMaterialUpdateRequest]
 TestRefResponseBody = Union[TestRefResponse, TestMaterialResponse]
+
+# Bounds staleness across workers; writes in this process clear the cache immediately.
+LIST_CACHE_SECONDS = 300
 
 
 def _parse_dt(value: Any) -> datetime:
@@ -70,6 +75,8 @@ class TestRefsService:
             f"Cannot delete {self.label.lower()} while tests still reference it."
         )
         self.usage_checker = usage_checker
+        self._list_cache: Dict[Optional[bool], Tuple[List[TestRefResponseBody], float]] = {}
+        self._cache_lock = threading.Lock()
 
     def _to_response(self, row: Dict[str, Any]) -> TestRefResponseBody:
         payload = {
@@ -83,7 +90,21 @@ class TestRefsService:
             return TestMaterialResponse(**payload)
         return TestRefResponse(**payload)
 
+    def _invalidate_cache(self) -> None:
+        with self._cache_lock:
+            self._list_cache.clear()
+
     def list_all(self, is_standard: Optional[bool] = None) -> List[TestRefResponseBody]:
+        key = is_standard if self.include_is_standard else None
+        entry = self._list_cache.get(key)
+        if entry is not None and entry[1] > time.monotonic():
+            return [item.model_copy() for item in entry[0]]
+        items = self._fetch_all(is_standard=is_standard)
+        with self._cache_lock:
+            self._list_cache[key] = (items, time.monotonic() + LIST_CACHE_SECONDS)
+        return [item.model_copy() for item in items]
+
+    def _fetch_all(self, is_standard: Optional[bool] = None) -> List[TestRefResponseBody]:
         admin = get_supabase_admin()
         query = (
             admin.table(self.table_name)
@@ -141,6 +162,7 @@ class TestRefsService:
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"{self.label} was not saved.",
             )
+        self._invalidate_cache()
         return self._to_response(res.data[0])
 
     def update(self, ref_id: str, body: TestRefUpdateBody) -> TestRefResponseBody:
@@ -161,6 +183,7 @@ class TestRefsService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"{self.label} not found.",
             )
+        self._invalidate_cache()
         return self._to_response(res.data[0])
 
     def delete(self, ref_id: str) -> TestRefDeleteResponse:
@@ -192,6 +215,7 @@ class TestRefsService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"{self.label} not found.",
             )
+        self._invalidate_cache()
         return TestRefDeleteResponse(message=f"{self.label} deleted.", id=ref_id)
 
 
@@ -216,3 +240,13 @@ construction_operations_service = TestRefsService(
     usage_checker=_operation_is_referenced,
 )
 test_on_options_service = TestRefsService("test_on_options", "Test on option")
+
+
+def invalidate_list_caches() -> None:
+    for service in (
+        test_types_service,
+        test_materials_service,
+        construction_operations_service,
+        test_on_options_service,
+    ):
+        service._invalidate_cache()
