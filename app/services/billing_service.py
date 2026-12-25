@@ -217,7 +217,7 @@ def _to_payment_response(
     amount_paise = int(row["amount_paise"])
     return PaymentResponse(
         id=str(row["id"]),
-        user_id=str(row["user_id"]),
+        user_id=str(row["user_id"]) if row.get("user_id") else None,
         plan_id=str(row["plan_id"]),
         plan_code=plan.get("code") if plan else None,
         plan_name=plan.get("name") if plan else None,
@@ -246,12 +246,14 @@ def _to_admin_payment_response(
     profile: Optional[Dict[str, Any]] = None,
 ) -> AdminPaymentResponse:
     base = _to_payment_response(row, plan=plan, entitlement=entitlement)
+    profile = profile or {}
+    deleted = not profile
     return AdminPaymentResponse(
         **base.model_dump(),
-        user_email=(profile or {}).get("email"),
-        user_name=_user_display_name(profile),
-        user_mobile=(profile or {}).get("mobile"),
-        user_role=(profile or {}).get("role"),
+        user_email=profile.get("email") or row.get("buyer_email"),
+        user_name=_user_display_name(profile) or row.get("buyer_name") or ("Deleted user" if deleted else None),
+        user_mobile=profile.get("mobile") or row.get("buyer_mobile"),
+        user_role=profile.get("role") or ("deleted" if deleted else None),
     )
 
 
@@ -617,6 +619,14 @@ class BillingService:
             _raise_razorpay_order_error(exc)
             raise
 
+        profile_res = (
+            admin.table("profiles")
+            .select("first_name, last_name, email, mobile")
+            .eq("id", user_id)
+            .maybe_single()
+            .execute()
+        )
+        profile = (profile_res.data if profile_res is not None else None) or {}
         pay_res = (
             admin.table("payments")
             .insert(
@@ -627,6 +637,9 @@ class BillingService:
                     "amount_paise": amount_paise,
                     "currency": plan.get("currency", "INR"),
                     "status": "created",
+                    "buyer_name": _user_display_name(profile) or profile.get("email"),
+                    "buyer_email": profile.get("email"),
+                    "buyer_mobile": profile.get("mobile"),
                 }
             )
             .execute()
@@ -933,7 +946,7 @@ class BillingService:
         plans = _fetch_by_ids("plans", [str(row["plan_id"]) for row in rows], "id, code, name, duration_days")
         profiles = _fetch_by_ids(
             "profiles",
-            [str(row["user_id"]) for row in rows],
+            [str(row["user_id"]) for row in rows if row.get("user_id")],
             "id, first_name, last_name, email, mobile, role",
         )
         entitlements = _entitlements_by_payment_ids([str(row["id"]) for row in rows])
@@ -942,7 +955,7 @@ class BillingService:
                 row,
                 plan=plans.get(str(row["plan_id"])),
                 entitlement=entitlements.get(str(row["id"])),
-                profile=profiles.get(str(row["user_id"])),
+                profile=profiles.get(str(row["user_id"])) if row.get("user_id") else None,
             )
             for row in rows
         ]
@@ -957,7 +970,7 @@ class BillingService:
         plans = _fetch_by_ids("plans", [str(row["plan_id"])], "id, code, name, duration_days")
         profiles = _fetch_by_ids(
             "profiles",
-            [str(row["user_id"])],
+            [str(row["user_id"])] if row.get("user_id") else [],
             "id, first_name, last_name, email, mobile, role",
         )
         entitlements = _entitlements_by_payment_ids([str(row["id"])])
@@ -965,7 +978,7 @@ class BillingService:
             row,
             plan=plans.get(str(row["plan_id"])),
             entitlement=entitlements.get(str(row["id"])),
-            profile=profiles.get(str(row["user_id"])),
+            profile=profiles.get(str(row["user_id"])) if row.get("user_id") else None,
         )
 
     @staticmethod

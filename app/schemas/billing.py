@@ -148,7 +148,7 @@ class UserAccessSummaryResponse(BaseModel):
 
 class PaymentResponse(BaseModel):
     id: str
-    user_id: str
+    user_id: Optional[str] = None
     plan_id: str
     plan_code: Optional[str] = None
     plan_name: Optional[str] = None

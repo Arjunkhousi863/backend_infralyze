@@ -132,7 +132,18 @@ Base prefix: `/api/v1`
 | `POST` | `/api/v1/auth/logout` | Bearer JWT | Sign out current session and clear `profiles.active_session_id`. |
 | `GET` | `/api/v1/auth/me` | Bearer JWT | Returns current user's profile, `login_method`, and `last_login` (`last_sign_in_at`, `last_event_at`, `method`, `user_agent`). |
 | `PATCH` | `/api/v1/auth/me` | Bearer JWT | Update `first_name`, `last_name`, `mobile`, or `avatar_path` (respects RLS & role escalation trigger). |
+| `DELETE` | `/api/v1/auth/me` | Bearer JWT | Delete the logged-in account. Admin accounts cannot be deleted. Alias: `DELETE /api/v1/user/me`. |
 | `GET` | `/api/v1/auth/me/login-history` | Bearer JWT | Returns `last_sign_in_at` and recent rows from `public.login_events`. |
+
+### Delete account
+1. Run **`migrations/023_delete_account_keep_payments.sql`** once in the Supabase SQL Editor.
+2. Call `DELETE /api/v1/user/me` or `DELETE /api/v1/auth/me` with the user Bearer token.
+3. **Admin** accounts are rejected with `403`.
+4. **Maintainer / consumer / viewer** accounts are deleted:
+   - Circulars, labs, tests, acceptance criteria, chapters, chapter items, plans, and change requests are reassigned to an admin.
+   - Payment rows are kept, with buyer name/email/mobile snapshot. `user_id` becomes null.
+   - Profile, credentials, login history, page views, quiz attempts, entitlements, feedback, and contact messages are deleted.
+5. After success, the app must clear stored tokens and send the user to the login screen.
 
 ### Single-device login
 1. Run **`migrations/022_single_device_session.sql`** once in the Supabase SQL Editor.
@@ -157,7 +168,8 @@ Base prefix: `/api/v1`
 1. Open **Supabase Dashboard → SQL Editor → New Query**.
 2. Copy and run **`migrations/001_plans_payments_entitlements.sql`**.
 3. Copy and run **`migrations/020_default_v1_plan.sql`**.
-4. What these safe, additive migrations do:
+4. Copy and run **`migrations/023_delete_account_keep_payments.sql`** before using delete-account.
+5. What these safe, additive migrations do:
    - Adds `data_version integer NOT NULL DEFAULT 1` to `chapters`, `chapter_items`, `chapter_item_tests`, `tests`, `circulars`, `codes`, and `acceptance_criteria` (all existing rows automatically become **v1**).
    - Creates `public.plans`, `public.payments`, and `public.user_entitlements` with Row Level Security enabled.
    - Inserts the free **Default Plan** (`code = default_v1`, `unlocks_versions = [1]`) and grants it to every user so v1 APIs are available immediately. New signups receive the same plan automatically.

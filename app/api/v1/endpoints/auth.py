@@ -19,6 +19,7 @@ from app.schemas.auth import (
     UpdateProfileRequest,
     UserProfileResponse,
 )
+from app.services.account_delete_service import AccountDeleteService
 from app.services.auth_service import AuthService
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -126,3 +127,13 @@ def get_login_history(
 ):
     """Return last_sign_in_at and recent login_events for the logged-in user."""
     return AuthService.get_login_history(user.id, limit=limit)
+
+
+@router.delete("/me", response_model=MessageResponse)
+def delete_me(user: CurrentUser = Depends(get_current_user)):
+    """
+    Delete the logged-in user's account.
+    Admin accounts cannot be deleted.
+    Important content is reassigned to an admin. Payment records are kept.
+    """
+    return AccountDeleteService.delete_own_account(user.id, user.role)

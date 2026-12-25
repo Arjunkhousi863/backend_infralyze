@@ -49,6 +49,7 @@ from app.schemas.role_permissions import MyPermissionsResponse
 from app.schemas.test_refs import TestMaterialResponse, TestRefResponse
 from app.schemas.tests import TestResponse
 from app.services.acceptance_criteria_service import AcceptanceCriteriaService
+from app.services.account_delete_service import AccountDeleteService
 from app.services.analytics_service import AnalyticsService
 from app.services.auth_service import AuthService
 from app.services.billing_service import BillingService
@@ -90,6 +91,16 @@ def user_update_me(
 ):
     """Update current user profile."""
     return AuthService.update_me(user.id, user.access_token, body)
+
+
+@router.delete("/me", response_model=MessageResponse)
+def user_delete_me(user: CurrentUser = Depends(get_current_user)):
+    """
+    Delete the logged-in user's account.
+    Admin accounts cannot be deleted.
+    Important content is reassigned to an admin. Payment records are kept.
+    """
+    return AccountDeleteService.delete_own_account(user.id, user.role)
 
 
 @router.post("/logout", response_model=MessageResponse)

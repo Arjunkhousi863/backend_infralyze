@@ -5,6 +5,7 @@ from fastapi import HTTPException, status
 from supabase_auth.errors import AuthApiError
 
 from app.core.supabase import get_supabase_admin
+from app.services.account_delete_service import purge_user_account
 from app.services.billing_service import ensure_default_plan_entitlement
 from app.schemas.users import (
     AdminUserCreateRequest,
@@ -331,9 +332,5 @@ class UsersService:
             )
         profile = _get_profile(user_id)
         _guard_last_admin(profile, next_role=None, deleting=True)
-        admin = get_supabase_admin()
-        try:
-            admin.auth.admin.delete_user(user_id)
-        except Exception as exc:
-            _raise_auth_error(exc)
+        purge_user_account(user_id)
         return AdminUserDeleteResponse(message="User deleted.", id=user_id)
