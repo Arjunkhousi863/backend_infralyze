@@ -417,7 +417,7 @@ class CircularsService:
         file_path = await _upload_pdf(file, uploader_id=uploaded_by)
         payload = {
             "title": body.title,
-            "circular_date": (body.circular_date or date.today()).isoformat(),
+            "circular_date": body.circular_date.isoformat(),
             "category": body.category,
             "issued_by": body.issued_by,
             "description": body.description,

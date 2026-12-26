@@ -27,7 +27,7 @@ def _normalize_description(value: Any) -> Optional[str]:
 
 class CircularCreateRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=500)
-    circular_date: Optional[date] = None
+    circular_date: date
     category: str = Field(default="General", min_length=1, max_length=200)
     issued_by: str = Field(..., min_length=1, max_length=200)
     description: Optional[DescriptionInput] = None

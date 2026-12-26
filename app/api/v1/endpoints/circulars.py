@@ -30,6 +30,16 @@ def _parse_optional_date(value: Optional[str]) -> Optional[date]:
         ) from exc
 
 
+def _parse_required_date(value: Optional[str]) -> date:
+    parsed = _parse_optional_date(value)
+    if parsed is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="circular_date is required.",
+        )
+    return parsed
+
+
 def _validation_error(exc: ValidationError) -> HTTPException:
     return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=exc.errors())
 
@@ -71,7 +81,7 @@ async def admin_create_circular(
     title: str = Form(..., min_length=1, max_length=500),
     issued_by: str = Form(..., min_length=1, max_length=200),
     category: str = Form(default="General"),
-    circular_date: Optional[str] = Form(default=None),
+    circular_date: str = Form(..., min_length=1),
     description: Optional[str] = Form(default=None),
     notify_push: bool = Form(default=False),
     data_version: int = Form(default=1),
@@ -86,7 +96,7 @@ async def admin_create_circular(
     try:
         body = CircularCreateRequest(
             title=title,
-            circular_date=_parse_optional_date(circular_date),
+            circular_date=_parse_required_date(circular_date),
             category=category,
             issued_by=issued_by,
             description=description,
