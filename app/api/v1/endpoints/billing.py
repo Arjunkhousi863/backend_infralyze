@@ -1,6 +1,6 @@
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.core.permissions import require_permission
 from app.core.security import CurrentUser, get_current_user, get_optional_current_user
@@ -43,8 +43,21 @@ def admin_create_plan(
     body: PlanCreateRequest,
     admin_user: CurrentUser = Depends(require_permission("billing.manage")),
 ):
-    """Admin-only: Create a global time-based plan. Attach sections with PUT .../access."""
-    return BillingService.create_plan(body, admin_user_id=admin_user.id)
+    """
+    Admin-only: create a global plan. Do not send project_category_id.
+    Optional access_rules can be sent here, or saved later with PUT .../access.
+    """
+    plan = BillingService.create_plan(body, admin_user_id=admin_user.id)
+    if not body.access_rules:
+        return plan
+    try:
+        PlanAccessService.replace_plan_access(
+            plan.id, PlanAccessUpdateRequest(rules=body.access_rules)
+        )
+    except HTTPException:
+        BillingService.delete_plan(plan.id)
+        raise
+    return BillingService.get_plan(plan.id)
 
 
 @router.patch("/admin/plans/{plan_id}", response_model=PlanResponse)
@@ -98,13 +111,10 @@ def admin_replace_plan_access(
 
 @router.get("/admin/plans", response_model=List[PlanResponse])
 def admin_list_all_plans(
-    project_category_id: Optional[str] = Query(default=None),
     admin_user: CurrentUser = Depends(require_permission("billing.view", "billing.manage")),
 ):
-    """Admin-only: List all plans (including inactive). Plans are global; category filter is ignored."""
-    return BillingService.list_plans(
-        user_id=None, project_category_id=project_category_id, include_inactive=True
-    )
+    """Admin-only: List all plans (including inactive), with access_rules."""
+    return BillingService.list_plans(user_id=None, include_inactive=True)
 
 
 @router.get("/admin/plans/{plan_id}", response_model=PlanResponse)
@@ -210,18 +220,13 @@ def public_plan_access(plan_id: str):
 
 @router.get("/plans", response_model=List[PlanResponse])
 def list_plans_for_user(
-    project_category_id: Optional[str] = Query(default=None),
     user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
     """
     List active global plans, including access_rules.
     Bearer token is optional. With a token, user_eligible and already_owned are filled.
     """
-    return BillingService.list_plans(
-        user_id=user.id if user else None,
-        project_category_id=project_category_id,
-        include_inactive=False,
-    )
+    return BillingService.list_plans(user_id=user.id if user else None, include_inactive=False)
 
 
 # ---------- 3. Razorpay Checkout & Webhook ----------

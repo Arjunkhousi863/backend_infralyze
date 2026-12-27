@@ -491,7 +491,6 @@ def user_plan_access(plan_id: str):
 
 @router.get("/billing/plans", response_model=List[PlanResponse])
 def user_list_plans(
-    project_category_id: Optional[str] = Query(default=None),
     user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
     """
@@ -501,7 +500,6 @@ def user_list_plans(
     """
     return BillingService.list_plans(
         user_id=user.id if user else None,
-        project_category_id=project_category_id,
         include_inactive=False,
     )
 

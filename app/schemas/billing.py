@@ -3,7 +3,7 @@ from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.schemas.plan_access import PlanAccessRuleResponse
+from app.schemas.plan_access import PlanAccessRuleInput, PlanAccessRuleResponse
 
 
 # ---------- Admin Plan Management ----------
@@ -12,10 +12,6 @@ class PlanCreateRequest(BaseModel):
     code: str = Field(..., min_length=2, max_length=80, description="Unique slug, e.g. roads_v1_yearly or roads_v2_upgrade")
     name: str = Field(..., min_length=2, max_length=150)
     description: Optional[str] = Field(default=None, max_length=1000)
-    project_category_id: Optional[str] = Field(
-        default=None,
-        description="Ignored. Plans are global; attach SOR categories in plan access rules.",
-    )
     unlocks_versions: List[int] = Field(
         default_factory=lambda: [1],
         min_length=1,
@@ -30,6 +26,10 @@ class PlanCreateRequest(BaseModel):
     currency: str = Field(default="INR", min_length=3, max_length=3)
     duration_days: int = Field(..., ge=1, le=3650, description="Access duration in days (e.g. 30, 90, 365)")
     is_active: bool = True
+    access_rules: List[PlanAccessRuleInput] = Field(
+        default_factory=list,
+        description="Optional section or partial-row unlocks. SOR categories belong here, not on the plan.",
+    )
 
     @field_validator("unlocks_versions")
     @classmethod
@@ -37,6 +37,14 @@ class PlanCreateRequest(BaseModel):
         if any(ver < 1 for ver in v):
             raise ValueError("All version numbers must be >= 1")
         return sorted(set(v))
+
+    @field_validator("access_rules")
+    @classmethod
+    def unique_access_sections(cls, value: List[PlanAccessRuleInput]) -> List[PlanAccessRuleInput]:
+        sections = [rule.section for rule in value]
+        if len(sections) != len(set(sections)):
+            raise ValueError("Each section can appear only once per plan")
+        return value
 
 
 class PlanUpdateRequest(BaseModel):
@@ -63,7 +71,6 @@ class PlanResponse(BaseModel):
     code: str
     name: str
     description: Optional[str] = None
-    project_category_id: Optional[str] = None
     unlocks_versions: List[int]
     requires_version: Optional[int] = None
     price_paise: int

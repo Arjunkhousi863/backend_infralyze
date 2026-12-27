@@ -187,7 +187,6 @@ def _to_plan_response(
         code=row["code"],
         name=row["name"],
         description=row.get("description"),
-        project_category_id=str(row["project_category_id"]) if row.get("project_category_id") else None,
         unlocks_versions=row.get("unlocks_versions") or [],
         requires_version=row.get("requires_version"),
         price_paise=price_paise,
@@ -320,6 +319,48 @@ def _active_plan_ids(user_id: str) -> Set[str]:
     return {str(row["plan_id"]) for row in rows if row.get("plan_id")}
 
 
+_ACCESS_LABEL_TABLES = {
+    "project_category": ("project_categories", "id,name", "name"),
+    "chapter": ("chapters", "id,chapter_number,title", None),
+    "chapter_item": ("chapter_items", "id,item_number,title", None),
+    "circular": ("circulars", "id,title", "title"),
+    "test": ("tests", "id,test_name", "test_name"),
+    "lab": ("labs", "id,name", "name"),
+    "acceptance_criteria": ("acceptance_criteria", "id,name", "name"),
+}
+
+
+def _label_access_items(items: List[PlanAccessItemResponse]) -> List[PlanAccessItemResponse]:
+    if not items:
+        return items
+    admin = get_supabase_admin()
+    ids_by_type: Dict[str, List[str]] = {}
+    for item in items:
+        ids_by_type.setdefault(item.resource_type, []).append(item.resource_id)
+    labels: Dict[str, str] = {}
+    for resource_type, resource_ids in ids_by_type.items():
+        table_info = _ACCESS_LABEL_TABLES.get(resource_type)
+        if not table_info:
+            continue
+        table, columns, name_field = table_info
+        try:
+            rows = admin.table(table).select(columns).in_("id", resource_ids).execute().data or []
+        except Exception:
+            continue
+        for row in rows:
+            resource_id = str(row["id"])
+            if resource_type == "chapter":
+                labels[resource_id] = f"{row.get('chapter_number') or ''} {row.get('title') or ''}".strip()
+            elif resource_type == "chapter_item":
+                labels[resource_id] = f"{row.get('item_number') or ''} {row.get('title') or ''}".strip()
+            else:
+                labels[resource_id] = str(row.get(name_field) or resource_id)
+    return [
+        item.model_copy(update={"label": labels.get(item.resource_id)})
+        for item in items
+    ]
+
+
 def _access_rules_by_plan(plan_ids: List[str]) -> Dict[str, List[PlanAccessRuleResponse]]:
     mapped: Dict[str, List[PlanAccessRuleResponse]] = {plan_id: [] for plan_id in plan_ids}
     if not plan_ids:
@@ -345,6 +386,10 @@ def _access_rules_by_plan(plan_ids: List[str]) -> Dict[str, List[PlanAccessRuleR
                 resource_type=row["resource_type"],
             )
         )
+    labeled_items = {
+        rule_id: _label_access_items(rule_items)
+        for rule_id, rule_items in items_by_rule.items()
+    }
     for row in rule_rows:
         mapped.setdefault(str(row["plan_id"]), []).append(
             PlanAccessRuleResponse(
@@ -352,7 +397,7 @@ def _access_rules_by_plan(plan_ids: List[str]) -> Dict[str, List[PlanAccessRuleR
                 plan_id=str(row["plan_id"]),
                 section=row["section"],
                 scope=row["scope"],
-                items=items_by_rule.get(str(row["id"]), []),
+                items=labeled_items.get(str(row["id"]), []),
             )
         )
     return mapped
@@ -500,7 +545,7 @@ class BillingService:
     @staticmethod
     def create_plan(body: PlanCreateRequest, admin_user_id: str) -> PlanResponse:
         admin = get_supabase_admin()
-        payload = body.model_dump()
+        payload = body.model_dump(exclude={"access_rules"})
         payload["currency"] = payload["currency"].upper()
         payload["created_by"] = admin_user_id
         payload["project_category_id"] = None

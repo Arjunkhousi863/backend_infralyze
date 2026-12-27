@@ -74,6 +74,7 @@ class PlanAccessUpdateRequest(BaseModel):
 class PlanAccessItemResponse(BaseModel):
     resource_id: str
     resource_type: PlanAccessResourceType
+    label: Optional[str] = None
 
 
 class PlanAccessRuleResponse(BaseModel):
@@ -89,7 +90,6 @@ class PlanAccessResponse(BaseModel):
     plan_code: Optional[str] = None
     plan_name: Optional[str] = None
     unlocks_versions: List[int] = Field(default_factory=list)
-    project_category_id: Optional[str] = None
     rules: List[PlanAccessRuleResponse] = Field(default_factory=list)
 
 

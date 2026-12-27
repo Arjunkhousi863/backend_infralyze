@@ -19,6 +19,7 @@ from app.schemas.plan_access import (
 )
 from app.services.billing_service import (
     _active_versions_map,
+    _label_access_items,
     _owned_versions,
     ensure_default_plan_entitlement,
 )
@@ -510,7 +511,7 @@ class PlanAccessService:
                 plan_id=str(row["plan_id"]),
                 section=row["section"],
                 scope=row["scope"],
-                items=items_by_rule.get(str(row["id"]), []),
+                items=_label_access_items(items_by_rule.get(str(row["id"]), [])),
             )
             for row in rule_rows
         ]
@@ -523,7 +524,6 @@ class PlanAccessService:
             plan_code=plan.get("code"),
             plan_name=plan.get("name"),
             unlocks_versions=plan.get("unlocks_versions") or [],
-            project_category_id=None,
             rules=PlanAccessService._rules_for_plan(plan_id),
         )
 
