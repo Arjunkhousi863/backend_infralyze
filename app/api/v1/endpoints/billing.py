@@ -24,7 +24,12 @@ from app.schemas.billing import (
     VerifyPaymentRequest,
     VerifyPaymentResponse,
 )
-from app.schemas.plan_access import PlanAccessCatalogResponse, PlanAccessResponse, PlanAccessUpdateRequest
+from app.schemas.plan_access import (
+    PlanAccessCatalogResponse,
+    PlanAccessOptionsResponse,
+    PlanAccessResponse,
+    PlanAccessUpdateRequest,
+)
 from app.services.billing_service import BillingService
 from app.services.plan_access_service import PlanAccessService, build_access_context
 
@@ -38,7 +43,7 @@ def admin_create_plan(
     body: PlanCreateRequest,
     admin_user: CurrentUser = Depends(require_permission("billing.manage")),
 ):
-    """Admin-only: Create a new time-based versioned plan or upgrade plan."""
+    """Admin-only: Create a global time-based plan. Attach sections with PUT .../access."""
     return BillingService.create_plan(body, admin_user_id=admin_user.id)
 
 
@@ -58,6 +63,14 @@ def admin_plan_access_catalog(
 ):
     """Admin-only: every plan and the sections or rows it unlocks."""
     return PlanAccessService.list_catalog(active_only=False)
+
+
+@router.get("/admin/access/options", response_model=PlanAccessOptionsResponse)
+def admin_plan_access_options(
+    admin_user: CurrentUser = Depends(require_permission("billing.view", "billing.manage")),
+):
+    """Admin-only: section list plus picker rows for whole-section or partial plan access."""
+    return PlanAccessService.list_options()
 
 
 @router.get("/admin/plans/{plan_id}/access", response_model=PlanAccessResponse)
@@ -88,10 +101,19 @@ def admin_list_all_plans(
     project_category_id: Optional[str] = Query(default=None),
     admin_user: CurrentUser = Depends(require_permission("billing.view", "billing.manage")),
 ):
-    """Admin-only: List all plans (including inactive)."""
+    """Admin-only: List all plans (including inactive). Plans are global; category filter is ignored."""
     return BillingService.list_plans(
         user_id=None, project_category_id=project_category_id, include_inactive=True
     )
+
+
+@router.get("/admin/plans/{plan_id}", response_model=PlanResponse)
+def admin_get_plan(
+    plan_id: str,
+    admin_user: CurrentUser = Depends(require_permission("billing.view", "billing.manage")),
+):
+    """Admin-only: one plan with its access rules."""
+    return BillingService.get_plan(plan_id)
 
 
 @router.delete("/admin/plans/{plan_id}", response_model=PlanDeleteResponse)
@@ -189,14 +211,16 @@ def public_plan_access(plan_id: str):
 @router.get("/plans", response_model=List[PlanResponse])
 def list_plans_for_user(
     project_category_id: Optional[str] = Query(default=None),
-    user: CurrentUser = Depends(get_current_user),
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
     """
-    List active plans with `user_eligible` and `already_owned` flags for the logged-in user.
-    Existing v1 users automatically see v2 upgrade plans as eligible!
+    List active global plans, including access_rules.
+    Bearer token is optional. With a token, user_eligible and already_owned are filled.
     """
     return BillingService.list_plans(
-        user_id=user.id, project_category_id=project_category_id, include_inactive=False
+        user_id=user.id if user else None,
+        project_category_id=project_category_id,
+        include_inactive=False,
     )
 
 

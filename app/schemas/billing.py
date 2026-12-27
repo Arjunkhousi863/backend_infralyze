@@ -3,6 +3,8 @@ from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.plan_access import PlanAccessRuleResponse
+
 
 # ---------- Admin Plan Management ----------
 
@@ -12,9 +14,13 @@ class PlanCreateRequest(BaseModel):
     description: Optional[str] = Field(default=None, max_length=1000)
     project_category_id: Optional[str] = Field(
         default=None,
-        description="Scope to a project_category UUID, or null for global/shared content",
+        description="Ignored. Plans are global; attach SOR categories in plan access rules.",
     )
-    unlocks_versions: List[int] = Field(..., min_length=1, description="e.g. [1], [2], or [1, 2]")
+    unlocks_versions: List[int] = Field(
+        default_factory=lambda: [1],
+        min_length=1,
+        description="e.g. [1], [2], or [1, 2]. Defaults to [1] for section-only plans.",
+    )
     requires_version: Optional[int] = Field(
         default=None,
         ge=1,
@@ -69,6 +75,7 @@ class PlanResponse(BaseModel):
     is_upgrade_plan: bool
     user_eligible: Optional[bool] = None
     already_owned: Optional[bool] = None
+    access_rules: List[PlanAccessRuleResponse] = Field(default_factory=list)
     created_at: Optional[datetime] = None
 
 

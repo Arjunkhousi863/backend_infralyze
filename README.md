@@ -170,7 +170,8 @@ Base prefix: `/api/v1`
 3. Copy and run **`migrations/020_default_v1_plan.sql`**.
 4. Copy and run **`migrations/023_delete_account_keep_payments.sql`** before using delete-account.
 5. Copy and run **`migrations/024_plan_access_rules.sql`** so admins can put a whole section or selected rows under a plan.
-5. What these safe, additive migrations do:
+6. Copy and run **`migrations/025_plans_global_access_rules.sql`**. Plans are global. Any old category-scoped plan is converted into a partial SOR access rule, then `project_category_id` is cleared.
+7. What these safe, additive migrations do:
    - Adds `data_version integer NOT NULL DEFAULT 1` to `chapters`, `chapter_items`, `chapter_item_tests`, `tests`, `circulars`, `codes`, and `acceptance_criteria` (all existing rows automatically become **v1**).
    - Creates `public.plans`, `public.payments`, and `public.user_entitlements` with Row Level Security enabled.
    - Inserts the free **Default Plan** (`code = default_v1`, `unlocks_versions = [1]`) and grants it to every user so v1 APIs are available immediately. New signups receive the same plan automatically.
@@ -188,11 +189,12 @@ Base prefix: `/api/v1`
 ### C. Billing & Plans Endpoints
 | Method | Endpoint | Auth | Description |
 |---|---|---|---|
-| `POST` | `/api/v1/billing/admin/plans` | Admin JWT | Create a time-based plan (`duration_days`, `project_category_id`, `unlocks_versions`, optional `requires_version` for upgrades). |
+| `POST` | `/api/v1/billing/admin/plans` | Admin JWT | Create a global time-based plan (`duration_days`, `unlocks_versions`, optional `requires_version`). `project_category_id` is ignored. Attach SORs/sections with the access APIs. |
 | `PATCH` | `/api/v1/billing/admin/plans/{plan_id}` | Admin JWT | Update price, duration, versions, or active status. |
-| `GET` | `/api/v1/billing/admin/plans` | Admin JWT | List all plans (including inactive). |
+| `GET` | `/api/v1/billing/admin/plans` | Admin JWT | List all plans (including inactive), with `access_rules`. |
+| `GET` | `/api/v1/billing/admin/plans/{plan_id}` | Admin JWT | One plan with `access_rules`. |
 | `DELETE` | `/api/v1/billing/admin/plans/{plan_id}` | Admin JWT | Delete a plan with no payment or entitlement history. Plans that were purchased must be deactivated with `PATCH` (`is_active=false`) instead. |
-| `GET` | `/api/v1/billing/plans` | Bearer JWT | List active plans with `user_eligible` and `already_owned` flags for the logged-in user. Every user already owns the default v1 plan. |
+| `GET` | `/api/v1/billing/plans` | Optional JWT | List active plans with `access_rules`. With a token, `user_eligible` and `already_owned` are filled. A section plan stays buyable even if the user already has those versions. |
 | `GET` | `/api/v1/billing/checkout-config` | Public | Returns the public Razorpay key id only. Never returns the key secret. |
 | `POST` | `/api/v1/billing/payments/create-order` | Bearer JWT | Create a Razorpay order for an eligible plan/upgrade. |
 | `POST` | `/api/v1/billing/payments/verify` | Bearer JWT | Verify Razorpay Checkout signature and unlock time-based access. |
@@ -204,6 +206,7 @@ Base prefix: `/api/v1`
 | `GET` | `/api/v1/billing/access` | Public | Active plans and the sections or selected rows each plan unlocks. |
 | `GET` | `/api/v1/billing/plans/{plan_id}/access` | Public | Access rules for one plan. |
 | `GET` | `/api/v1/billing/admin/access` | Admin JWT | All plans and their section/row access rules. |
+| `GET` | `/api/v1/billing/admin/access/options` | Admin JWT | Picker rows for the plan access editor. |
 | `GET` | `/api/v1/billing/admin/plans/{plan_id}/access` | Admin JWT | Access rules for one plan. |
 | `PUT` | `/api/v1/billing/admin/plans/{plan_id}/access` | Admin JWT | Replace a plan's section or partial-row unlocks. Send `rules: []` to clear. |
 | `GET` | `/api/v1/billing/me/payments` | Bearer JWT | Current user's payment history and whether each purchased plan is active. |
@@ -221,7 +224,7 @@ App aliases: `/api/v1/user/billing/plans`, `/api/v1/user/billing/payments/create
    - Whole section: `{"section":"labs","scope":"section"}`
    - Part of a section: `{"section":"circulars","scope":"partial","resource_ids":["..."]}`
    - SOR rows can be a category, chapter, or chapter item id.
-3. Content with `data_version` 2+ stays locked until the user owns that version.
+3. Content with `data_version` 2+ stays locked until the user owns that version. Version unlocks are global; SOR category is chosen in the plan access rules.
 4. Content attached to a plan stays hidden in lists. Opening it returns HTTP `403` with `detail.code = PLAN_REQUIRED` and the plans to buy.
 5. Admin and maintainer still see every row. Guests keep free v1 content that is not attached to a plan.
 6. After payment verify, the app must reload `/billing/me/access` and retry the content API.

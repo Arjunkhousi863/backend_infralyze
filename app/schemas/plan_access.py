@@ -1,4 +1,4 @@
-from typing import List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -96,3 +96,16 @@ class PlanAccessResponse(BaseModel):
 class PlanAccessCatalogResponse(BaseModel):
     sections: List[str] = Field(default_factory=lambda: list(PLAN_ACCESS_SECTIONS))
     plans: List[PlanAccessResponse] = Field(default_factory=list)
+
+
+class PlanAccessOption(BaseModel):
+    id: str
+    label: str
+    resource_type: PlanAccessResourceType
+    parent_id: Optional[str] = None
+    parent_label: Optional[str] = None
+
+
+class PlanAccessOptionsResponse(BaseModel):
+    sections: List[str] = Field(default_factory=lambda: list(PLAN_ACCESS_SECTIONS))
+    options: Dict[str, List[PlanAccessOption]] = Field(default_factory=dict)

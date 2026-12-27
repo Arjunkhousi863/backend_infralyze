@@ -10,6 +10,8 @@ from app.schemas.plan_access import (
     PLAN_ACCESS_SECTIONS,
     PlanAccessCatalogResponse,
     PlanAccessItemResponse,
+    PlanAccessOption,
+    PlanAccessOptionsResponse,
     PlanAccessResponse,
     PlanAccessRuleInput,
     PlanAccessRuleResponse,
@@ -521,7 +523,7 @@ class PlanAccessService:
             plan_code=plan.get("code"),
             plan_name=plan.get("name"),
             unlocks_versions=plan.get("unlocks_versions") or [],
-            project_category_id=str(plan["project_category_id"]) if plan.get("project_category_id") else None,
+            project_category_id=None,
             rules=PlanAccessService._rules_for_plan(plan_id),
         )
 
@@ -599,3 +601,97 @@ class PlanAccessService:
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
         return PlanAccessService.get_plan_access(plan_id)
+
+    @staticmethod
+    def _fetch_all(table: str, columns: str, order: Optional[str] = None) -> List[Dict[str, Any]]:
+        admin = get_supabase_admin()
+        rows: List[Dict[str, Any]] = []
+        page_size = 1000
+        offset = 0
+        while True:
+            query = admin.table(table).select(columns).range(offset, offset + page_size - 1)
+            if order:
+                query = query.order(order)
+            try:
+                batch = query.execute().data or []
+            except Exception as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+            rows.extend(batch)
+            if len(batch) < page_size:
+                break
+            offset += page_size
+        return rows
+
+    @staticmethod
+    def list_options() -> PlanAccessOptionsResponse:
+        categories = PlanAccessService._fetch_all("project_categories", "id,name,sort_order", "sort_order")
+        chapters = PlanAccessService._fetch_all(
+            "chapters", "id,project_category_id,chapter_number,title,sort_order", "sort_order"
+        )
+        items = PlanAccessService._fetch_all(
+            "chapter_items", "id,chapter_id,item_number,title,sort_order", "sort_order"
+        )
+        circulars = PlanAccessService._fetch_all("circulars", "id,title,circular_date")
+        tests = PlanAccessService._fetch_all("tests", "id,test_name")
+        labs = PlanAccessService._fetch_all("labs", "id,name,sort_order", "sort_order")
+        criteria = PlanAccessService._fetch_all("acceptance_criteria", "id,name")
+        category_names = {str(row["id"]): str(row.get("name") or "") for row in categories}
+        chapter_labels = {
+            str(row["id"]): f"{row.get('chapter_number') or ''} {row.get('title') or ''}".strip()
+            for row in chapters
+        }
+        sor_options = [
+            PlanAccessOption(
+                id=str(row["id"]),
+                label=str(row.get("name") or row["id"]),
+                resource_type="project_category",
+            )
+            for row in categories
+        ]
+        chapter_options = [
+            PlanAccessOption(
+                id=str(row["id"]),
+                label=chapter_labels[str(row["id"])],
+                resource_type="chapter",
+                parent_id=str(row["project_category_id"]) if row.get("project_category_id") else None,
+                parent_label=category_names.get(str(row.get("project_category_id") or "")),
+            )
+            for row in chapters
+        ]
+        item_options = [
+            PlanAccessOption(
+                id=str(row["id"]),
+                label=f"{row.get('item_number') or ''} {row.get('title') or ''}".strip(),
+                resource_type="chapter_item",
+                parent_id=str(row["chapter_id"]) if row.get("chapter_id") else None,
+                parent_label=chapter_labels.get(str(row.get("chapter_id") or "")),
+            )
+            for row in items
+        ]
+        return PlanAccessOptionsResponse(
+            options={
+                "sors": sor_options + chapter_options + item_options,
+                "chapters": chapter_options,
+                "chapter_items": item_options,
+                "circulars": [
+                    PlanAccessOption(id=str(row["id"]), label=str(row.get("title") or row["id"]), resource_type="circular")
+                    for row in circulars
+                ],
+                "tests": [
+                    PlanAccessOption(
+                        id=str(row["id"]), label=str(row.get("test_name") or row["id"]), resource_type="test"
+                    )
+                    for row in tests
+                ],
+                "labs": [
+                    PlanAccessOption(id=str(row["id"]), label=str(row.get("name") or row["id"]), resource_type="lab")
+                    for row in labs
+                ],
+                "acceptance_criteria": [
+                    PlanAccessOption(
+                        id=str(row["id"]), label=str(row.get("name") or row["id"]), resource_type="acceptance_criteria"
+                    )
+                    for row in criteria
+                ],
+            }
+        )

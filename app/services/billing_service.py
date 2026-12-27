@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 from app.core.config import get_settings
 from app.core.supabase import get_supabase_admin
+from app.schemas.plan_access import PlanAccessItemResponse, PlanAccessRuleResponse
 from app.schemas.billing import (
     AdminBillingSummaryResponse,
     AdminEntitlementResponse,
@@ -303,8 +304,69 @@ def _active_versions_map(user_id: str) -> Dict[str, Set[int]]:
     return versions_by_cat
 
 
-def _owned_versions(owned_map: Dict[str, Set[int]], cat_key: str) -> Set[int]:
-    return set(owned_map.get(cat_key, set())) | set(owned_map.get("global", set()))
+def _active_plan_ids(user_id: str) -> Set[str]:
+    admin = get_supabase_admin()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    rows = (
+        admin.table("user_entitlements")
+        .select("plan_id")
+        .eq("user_id", user_id)
+        .eq("status", "active")
+        .gt("expires_at", now_iso)
+        .execute()
+        .data
+        or []
+    )
+    return {str(row["plan_id"]) for row in rows if row.get("plan_id")}
+
+
+def _access_rules_by_plan(plan_ids: List[str]) -> Dict[str, List[PlanAccessRuleResponse]]:
+    mapped: Dict[str, List[PlanAccessRuleResponse]] = {plan_id: [] for plan_id in plan_ids}
+    if not plan_ids:
+        return mapped
+    admin = get_supabase_admin()
+    try:
+        rule_rows = (
+            admin.table("plan_access_rules").select("*").in_("plan_id", plan_ids).execute().data or []
+        )
+    except Exception:
+        return mapped
+    if not rule_rows:
+        return mapped
+    rule_ids = [str(row["id"]) for row in rule_rows]
+    item_rows = (
+        admin.table("plan_access_items").select("*").in_("rule_id", rule_ids).execute().data or []
+    )
+    items_by_rule: Dict[str, List[PlanAccessItemResponse]] = {}
+    for row in item_rows:
+        items_by_rule.setdefault(str(row["rule_id"]), []).append(
+            PlanAccessItemResponse(
+                resource_id=str(row["resource_id"]),
+                resource_type=row["resource_type"],
+            )
+        )
+    for row in rule_rows:
+        mapped.setdefault(str(row["plan_id"]), []).append(
+            PlanAccessRuleResponse(
+                id=str(row["id"]),
+                plan_id=str(row["plan_id"]),
+                section=row["section"],
+                scope=row["scope"],
+                items=items_by_rule.get(str(row["id"]), []),
+            )
+        )
+    return mapped
+
+
+def _owned_versions(owned_map: Dict[str, Set[int]], cat_key: str = "global") -> Set[int]:
+    # Plans are global. Category scope now lives in plan access rules.
+    versions: Set[int] = set()
+    for owned in owned_map.values():
+        versions.update(owned)
+    if cat_key:
+        versions.update(owned_map.get(cat_key, set()))
+    versions.update(owned_map.get("global", set()))
+    return versions
 
 
 def ensure_default_plan_entitlement(user_id: str) -> None:
@@ -346,7 +408,7 @@ def ensure_default_plan_entitlement(user_id: str) -> None:
                 "user_id": user_id,
                 "plan_id": plan["id"],
                 "payment_id": None,
-                "project_category_id": plan.get("project_category_id"),
+                "project_category_id": None,
                 "unlocked_versions": plan.get("unlocks_versions") or [1],
                 "starts_at": now.isoformat(),
                 "expires_at": expires_at.isoformat(),
@@ -405,7 +467,7 @@ def _activate_payment_and_grant_entitlement(
         "user_id": payment_row["user_id"],
         "plan_id": plan["id"],
         "payment_id": payment_id,
-        "project_category_id": plan.get("project_category_id"),
+        "project_category_id": None,
         "unlocked_versions": unlocks,
         "starts_at": now.isoformat(),
         "expires_at": expires_at.isoformat(),
@@ -441,11 +503,14 @@ class BillingService:
         payload = body.model_dump()
         payload["currency"] = payload["currency"].upper()
         payload["created_by"] = admin_user_id
+        payload["project_category_id"] = None
         try:
             res = admin.table("plans").insert(payload).execute()
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-        return _to_plan_response(res.data[0])
+        plan = _to_plan_response(res.data[0])
+        plan.access_rules = []
+        return plan
 
     @staticmethod
     def update_plan(plan_id: str, body: PlanUpdateRequest) -> PlanResponse:
@@ -462,10 +527,23 @@ class BillingService:
                 detail="The default v1 plan cannot be deactivated.",
             )
         updates["updated_at"] = datetime.now(timezone.utc).isoformat()
+        updates["project_category_id"] = None
         res = admin.table("plans").update(updates).eq("id", plan_id).execute()
         if not res.data:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan not found.")
-        return _to_plan_response(res.data[0])
+        plan = _to_plan_response(res.data[0])
+        plan.access_rules = _access_rules_by_plan([plan_id]).get(plan_id, [])
+        return plan
+
+    @staticmethod
+    def get_plan(plan_id: str) -> PlanResponse:
+        admin = get_supabase_admin()
+        res = admin.table("plans").select("*").eq("id", plan_id).maybe_single().execute()
+        if not res.data:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan not found.")
+        plan = _to_plan_response(res.data)
+        plan.access_rules = _access_rules_by_plan([plan_id]).get(plan_id, [])
+        return plan
 
     @staticmethod
     def delete_plan(plan_id: str) -> PlanDeleteResponse:
@@ -524,24 +602,27 @@ class BillingService:
         q = admin.table("plans").select("*").order("created_at", desc=False)
         if not include_inactive:
             q = q.eq("is_active", True)
-        if project_category_id:
-            # Include the global default plan alongside category-scoped plans.
-            q = q.or_(
-                f"project_category_id.eq.{project_category_id},project_category_id.is.null"
-            )
+        # Plans are global. Keep the query param so older clients do not break.
+        _ = project_category_id
         rows = q.execute().data or []
 
         if user_id:
             ensure_default_plan_entitlement(user_id)
         owned_map = _active_versions_map(user_id) if user_id else {}
+        owned_versions = _owned_versions(owned_map)
+        owned_plan_ids = _active_plan_ids(user_id) if user_id else set()
+        access_by_plan = _access_rules_by_plan([str(row["id"]) for row in rows])
         result: List[PlanResponse] = []
         for row in rows:
-            cat_key = str(row["project_category_id"]) if row.get("project_category_id") else "global"
-            owned_versions = _owned_versions(owned_map, cat_key)
+            plan_id = str(row["id"])
             unlocks = set(row.get("unlocks_versions") or [])
             req_ver = row.get("requires_version")
-
-            already_owned = bool(user_id and unlocks.issubset(owned_versions))
+            rules = access_by_plan.get(plan_id, [])
+            owns_plan = bool(user_id and plan_id in owned_plan_ids)
+            versions_owned = bool(user_id and unlocks.issubset(owned_versions))
+            # Version-only plans stay owned when those versions are already unlocked.
+            # Plans with section/row rules stay buyable until this plan itself is owned.
+            already_owned = owns_plan or (versions_owned and not rules and not row.get("is_default"))
             if user_id is None:
                 eligible = None
             elif row.get("is_default"):
@@ -554,7 +635,9 @@ class BillingService:
             else:
                 eligible = True
 
-            result.append(_to_plan_response(row, user_eligible=eligible, already_owned=already_owned))
+            plan = _to_plan_response(row, user_eligible=eligible, already_owned=already_owned)
+            plan.access_rules = rules
+            result.append(plan)
         return result
 
     # ---------- 2. Razorpay Order & Payment Verification ----------
@@ -573,11 +656,17 @@ class BillingService:
             )
 
         ensure_default_plan_entitlement(user_id)
-        cat_key = str(plan["project_category_id"]) if plan.get("project_category_id") else "global"
-        owned_versions = _owned_versions(_active_versions_map(user_id), cat_key)
+        owned_versions = _owned_versions(_active_versions_map(user_id))
+        owned_plan_ids = _active_plan_ids(user_id)
         unlocks = set(plan["unlocks_versions"])
+        rules = _access_rules_by_plan([str(plan["id"])]).get(str(plan["id"]), [])
 
-        if unlocks.issubset(owned_versions):
+        if str(plan["id"]) in owned_plan_ids:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="You already have active access to this plan.",
+            )
+        if unlocks.issubset(owned_versions) and not rules:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="You already have active access to all versions included in this plan.",

@@ -495,7 +495,7 @@ def user_list_plans(
     user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
     """
-    Active payment plans. Bearer token optional.
+    Active global payment plans, including access_rules. Bearer token optional.
     With a token, user_eligible and already_owned are filled for that user.
     Without a token, user_eligible is null and already_owned is false.
     """
