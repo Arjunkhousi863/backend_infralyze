@@ -14,6 +14,12 @@ from app.schemas.circulars import (
     CircularUpdateRequest,
 )
 from app.services.circulars_service import CircularsService
+from app.services.plan_access_service import (
+    build_access_context,
+    filter_accessible,
+    paginate,
+    require_accessible,
+)
 
 router = APIRouter(prefix="/circulars", tags=["Circulars"])
 
@@ -167,14 +173,14 @@ def list_circulars(
     user: CurrentUser = Depends(get_current_user),
 ):
     """Authenticated: list circulars, including file URLs for viewing and download."""
-    return CircularsService.list_all(
+    rows = CircularsService.list_all(
         category=category,
         issued_by=issued_by,
         search=search,
         data_version=data_version,
-        limit=limit,
-        offset=offset,
     )
+    rows = filter_accessible(build_access_context(user), "circulars", rows)
+    return paginate(rows, limit, offset)
 
 
 @router.get("/{circular_id}", response_model=CircularResponse)
@@ -183,4 +189,5 @@ def get_circular(
     user: CurrentUser = Depends(get_current_user),
 ):
     """Authenticated: get one circular, including file URLs for viewing and download."""
-    return CircularsService.get_by_id(str(circular_id))
+    circular = CircularsService.get_by_id(str(circular_id))
+    return require_accessible(build_access_context(user), "circulars", circular)

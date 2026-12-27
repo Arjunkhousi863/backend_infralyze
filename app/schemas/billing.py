@@ -144,6 +144,9 @@ class UserAccessSummaryResponse(BaseModel):
     has_full_admin_access: bool
     active_versions_by_category: Dict[str, List[int]]
     entitlements: List[EntitlementResponse]
+    owned_plan_ids: List[str] = Field(default_factory=list)
+    unlocked_sections: List[str] = Field(default_factory=list)
+    locked_sections: List[str] = Field(default_factory=list)
 
 
 class PaymentResponse(BaseModel):

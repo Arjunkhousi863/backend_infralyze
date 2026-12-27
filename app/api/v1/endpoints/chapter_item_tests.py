@@ -15,6 +15,12 @@ from app.schemas.chapter_item_tests import (
 )
 from app.schemas.chapter_items import ChapterItemTestResponse
 from app.services.chapter_item_tests_service import ChapterItemTestsService
+from app.services.chapter_items_service import ChapterItemsService
+from app.services.plan_access_service import (
+    build_access_context,
+    filter_nested_tests,
+    require_accessible,
+)
 
 router = APIRouter(prefix="/chapter-items", tags=["Chapter Item Tests"])
 
@@ -42,11 +48,15 @@ def list_chapter_item_tests(
     Authenticated: list quality-control tests linked to a chapter item.
     Optional group_value filters one material / construction-operation column.
     """
-    return ChapterItemTestsService.list_for_item(
+    ctx = build_access_context(user)
+    item = ChapterItemsService.get_by_id(str(item_id))
+    require_accessible(ctx, "chapter_items", item)
+    tests = ChapterItemTestsService.list_for_item(
         str(item_id),
         data_version=data_version,
         group_value=group_value,
     )
+    return filter_nested_tests(ctx, tests)
 
 
 @router.get(
@@ -62,10 +72,19 @@ def list_chapter_item_tests_grouped(
     Authenticated: tests grouped by group_value
     (material column vs construction-operation column in the UI).
     """
-    return ChapterItemTestsService.list_grouped(
+    ctx = build_access_context(user)
+    item = ChapterItemsService.get_by_id(str(item_id))
+    require_accessible(ctx, "chapter_items", item)
+    grouped = ChapterItemTestsService.list_grouped(
         str(item_id),
         data_version=data_version,
     )
+    grouped.groups = [
+        group.model_copy(update={"tests": filter_nested_tests(ctx, group.tests)})
+        for group in grouped.groups
+    ]
+    grouped.groups = [group for group in grouped.groups if group.tests]
+    return grouped
 
 
 # ---------- Admin / maintainer ----------

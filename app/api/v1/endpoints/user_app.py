@@ -34,6 +34,7 @@ from app.schemas.billing import (
     VerifyPaymentRequest,
     VerifyPaymentResponse,
 )
+from app.schemas.plan_access import PlanAccessCatalogResponse, PlanAccessResponse
 from app.schemas.chapter_item_tests import (
     ChapterItemMaterialTestsResponse,
     ChapterItemTestsGroupedResponse,
@@ -70,6 +71,15 @@ from app.services.test_refs_service import (
     test_materials_service,
     test_on_options_service,
     test_types_service,
+)
+from app.services.plan_access_service import (
+    PlanAccessService,
+    build_access_context,
+    filter_accessible,
+    filter_chapter_items,
+    filter_nested_tests,
+    paginate,
+    require_accessible,
 )
 from app.services.tests_service import TestsService
 
@@ -137,14 +147,14 @@ def user_list_circulars(
     user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
     """List circulars. Bearer token optional."""
-    return CircularsService.list_all(
+    rows = CircularsService.list_all(
         category=category,
         issued_by=issued_by,
         search=search,
         data_version=data_version,
-        limit=limit,
-        offset=offset,
     )
+    rows = filter_accessible(build_access_context(user), "circulars", rows)
+    return paginate(rows, limit, offset)
 
 
 @router.get("/circulars/{circular_id}", response_model=CircularResponse)
@@ -153,7 +163,8 @@ def user_get_circular(
     user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
     """Get one circular. Bearer token optional."""
-    return CircularsService.get_by_id(str(circular_id))
+    circular = CircularsService.get_by_id(str(circular_id))
+    return require_accessible(build_access_context(user), "circulars", circular)
 
 
 @router.get("/circular-categories", response_model=List[CircularRefResponse])
@@ -179,7 +190,8 @@ def user_list_project_categories(
     user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
     """List SOR project categories. Bearer token optional."""
-    return ProjectCategoriesService.list_all()
+    rows = ProjectCategoriesService.list_all()
+    return filter_accessible(build_access_context(user), "sors", rows)
 
 
 @router.get("/project-categories/{category_id}", response_model=ProjectCategoryResponse)
@@ -188,7 +200,8 @@ def user_get_project_category(
     user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
     """Get one SOR project category. Bearer token optional."""
-    return ProjectCategoriesService.get_by_id(str(category_id))
+    category = ProjectCategoriesService.get_by_id(str(category_id))
+    return require_accessible(build_access_context(user), "sors", category)
 
 
 @router.get("/chapters", response_model=List[ChapterResponse])
@@ -201,13 +214,13 @@ def user_list_chapters(
     user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
     """List SOR chapters. Bearer token optional."""
-    return ChaptersService.list_all(
+    rows = ChaptersService.list_all(
         project_category_id=str(project_category_id) if project_category_id else None,
         data_version=data_version,
         search=search,
-        limit=limit,
-        offset=offset,
     )
+    rows = filter_accessible(build_access_context(user), "chapters", rows)
+    return paginate(rows, limit, offset)
 
 
 @router.get("/chapters/{chapter_id}", response_model=ChapterResponse)
@@ -216,7 +229,8 @@ def user_get_chapter(
     user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
     """Get one SOR chapter. Bearer token optional."""
-    return ChaptersService.get_by_id(str(chapter_id))
+    chapter = ChaptersService.get_by_id(str(chapter_id))
+    return require_accessible(build_access_context(user), "chapters", chapter)
 
 
 @router.get("/chapter-items", response_model=List[ChapterItemResponse])
@@ -229,13 +243,13 @@ def user_list_chapter_items(
     user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
     """List SOR chapter items (with nested tests). Bearer token optional."""
-    return ChapterItemsService.list_all(
+    rows = ChapterItemsService.list_all(
         chapter_id=str(chapter_id) if chapter_id else None,
         data_version=data_version,
         search=search,
-        limit=limit,
-        offset=offset,
     )
+    rows = filter_chapter_items(build_access_context(user), rows)
+    return paginate(rows, limit, offset)
 
 
 @router.get("/chapter-items/{item_id}", response_model=ChapterItemResponse)
@@ -244,7 +258,10 @@ def user_get_chapter_item(
     user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
     """Get one SOR chapter item (includes nested tests). Bearer token optional."""
-    return ChapterItemsService.get_by_id(str(item_id))
+    item = ChapterItemsService.get_by_id(str(item_id))
+    ctx = build_access_context(user)
+    require_accessible(ctx, "chapter_items", item)
+    return filter_chapter_items(ctx, [item])[0]
 
 
 @router.get(
@@ -259,6 +276,8 @@ def user_list_chapter_item_standard_materials(
     Standard materials for the SOR item dropdown.
     Only materials with is_standard=true. Bearer token optional.
     """
+    item = ChapterItemsService.get_by_id(str(item_id))
+    require_accessible(build_access_context(user), "chapter_items", item)
     return ChapterItemTestsService.list_standard_materials_for_item(str(item_id))
 
 
@@ -277,11 +296,16 @@ def user_list_chapter_item_material_tests(
     Non-standard materials return an empty tests list.
     Bearer token optional.
     """
-    return ChapterItemTestsService.list_tests_for_material(
+    ctx = build_access_context(user)
+    item = ChapterItemsService.get_by_id(str(item_id))
+    require_accessible(ctx, "chapter_items", item)
+    result = ChapterItemTestsService.list_tests_for_material(
         str(item_id),
         material=material,
         data_version=data_version,
     )
+    result.tests = filter_nested_tests(ctx, result.tests)
+    return result
 
 
 @router.get(
@@ -295,11 +319,15 @@ def user_list_chapter_item_tests(
     user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
     """List quality-control tests for a chapter item. Bearer token optional."""
-    return ChapterItemTestsService.list_for_item(
+    ctx = build_access_context(user)
+    item = ChapterItemsService.get_by_id(str(item_id))
+    require_accessible(ctx, "chapter_items", item)
+    tests = ChapterItemTestsService.list_for_item(
         str(item_id),
         data_version=data_version,
         group_value=group_value,
     )
+    return filter_nested_tests(ctx, tests)
 
 
 @router.get(
@@ -312,10 +340,19 @@ def user_list_chapter_item_tests_grouped(
     user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
     """Tests grouped by material / construction-operation. Bearer token optional."""
-    return ChapterItemTestsService.list_grouped(
+    ctx = build_access_context(user)
+    item = ChapterItemsService.get_by_id(str(item_id))
+    require_accessible(ctx, "chapter_items", item)
+    grouped = ChapterItemTestsService.list_grouped(
         str(item_id),
         data_version=data_version,
     )
+    grouped.groups = [
+        group.model_copy(update={"tests": filter_nested_tests(ctx, group.tests)})
+        for group in grouped.groups
+    ]
+    grouped.groups = [group for group in grouped.groups if group.tests]
+    return grouped
 
 
 # ---------- Tests catalog (requires login) ----------
@@ -332,15 +369,15 @@ def user_list_tests(
     user: CurrentUser = Depends(get_current_user),
 ):
     """List tests."""
-    return TestsService.list_all(
+    rows = TestsService.list_all(
         test_type=test_type,
         test_on=test_on,
         test_material=test_material,
         data_version=data_version,
         search=search,
-        limit=limit,
-        offset=offset,
     )
+    rows = filter_accessible(build_access_context(user), "tests", rows)
+    return paginate(rows, limit, offset)
 
 
 @router.get("/tests/{test_id}", response_model=TestResponse)
@@ -349,7 +386,8 @@ def user_get_test(
     user: CurrentUser = Depends(get_current_user),
 ):
     """Get one test."""
-    return TestsService.get_by_id(str(test_id))
+    test = TestsService.get_by_id(str(test_id))
+    return require_accessible(build_access_context(user), "tests", test)
 
 
 @router.get("/test-types", response_model=List[TestRefResponse])
@@ -378,11 +416,18 @@ def user_list_material_tests(
     chapter item linked to the material; catalog tests with no SOR link are
     appended with those fields empty. Non-standard materials return no tests.
     """
-    return MaterialTestsService.list_for_material(
+    result = MaterialTestsService.list_for_material(
         material=material,
         material_id=str(material_id) if material_id else None,
         data_version=data_version,
     )
+    ctx = build_access_context(user)
+    result.tests = [
+        test
+        for test in result.tests
+        if ctx.can_access("tests", test.test_id, data_version=test.data_version)
+    ]
+    return result
 
 
 @router.get("/test-materials", response_model=List[TestMaterialResponse])
@@ -412,12 +457,12 @@ def user_list_acceptance_criteria(
     user: CurrentUser = Depends(get_current_user),
 ):
     """List acceptance criteria."""
-    return AcceptanceCriteriaService.list_all(
+    rows = AcceptanceCriteriaService.list_all(
         search=search,
         data_version=data_version,
-        limit=limit,
-        offset=offset,
     )
+    rows = filter_accessible(build_access_context(user), "acceptance_criteria", rows)
+    return paginate(rows, limit, offset)
 
 
 @router.get("/acceptance-criteria/{criteria_id}", response_model=AcceptanceCriteriaResponse)
@@ -426,10 +471,23 @@ def user_get_acceptance_criteria(
     user: CurrentUser = Depends(get_current_user),
 ):
     """Get one acceptance criteria record."""
-    return AcceptanceCriteriaService.get_by_id(str(criteria_id))
+    criteria = AcceptanceCriteriaService.get_by_id(str(criteria_id))
+    return require_accessible(build_access_context(user), "acceptance_criteria", criteria)
 
 
 # ---------- Billing ----------
+
+@router.get("/billing/access", response_model=PlanAccessCatalogResponse)
+def user_plan_access_catalog():
+    """Which active plans unlock which sections or selected rows."""
+    return PlanAccessService.list_catalog(active_only=True)
+
+
+@router.get("/billing/plans/{plan_id}/access", response_model=PlanAccessResponse)
+def user_plan_access(plan_id: str):
+    """Sections and selected rows unlocked by one plan."""
+    return PlanAccessService.get_plan_access(plan_id)
+
 
 @router.get("/billing/plans", response_model=List[PlanResponse])
 def user_list_plans(
@@ -494,6 +552,30 @@ def user_mark_payment_failed(
 def user_entitlements(user: CurrentUser = Depends(get_current_user)):
     """Active entitlements / unlocked versions for the current user."""
     return BillingService.get_user_access_summary(user_id=user.id, role=user.role)
+
+
+@router.get("/billing/me/access", response_model=UserAccessSummaryResponse)
+def user_plan_access_summary(user: CurrentUser = Depends(get_current_user)):
+    """Owned plans, unlocked versions, and locked sections for the current user."""
+    return BillingService.get_user_access_summary(user_id=user.id, role=user.role)
+
+
+@router.get("/billing/guest/access", response_model=UserAccessSummaryResponse)
+def user_guest_plan_access(user: Optional[CurrentUser] = Depends(get_optional_current_user)):
+    """Guest or logged-in access snapshot."""
+    if user:
+        return BillingService.get_user_access_summary(user_id=user.id, role=user.role)
+    ctx = build_access_context(None)
+    return UserAccessSummaryResponse(
+        user_id="",
+        role="guest",
+        has_full_admin_access=False,
+        active_versions_by_category={"global": [1]},
+        entitlements=[],
+        owned_plan_ids=[],
+        unlocked_sections=ctx.unlocked_section_names(),
+        locked_sections=ctx.locked_section_names(),
+    )
 
 
 @router.get("/billing/me/payments", response_model=List[PaymentResponse])

@@ -3,7 +3,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, Query, Request
 
 from app.core.permissions import require_permission
-from app.core.security import CurrentUser, get_current_user
+from app.core.security import CurrentUser, get_current_user, get_optional_current_user
 from app.schemas.billing import (
     AdminBillingSummaryResponse,
     AdminEntitlementResponse,
@@ -24,7 +24,9 @@ from app.schemas.billing import (
     VerifyPaymentRequest,
     VerifyPaymentResponse,
 )
+from app.schemas.plan_access import PlanAccessCatalogResponse, PlanAccessResponse, PlanAccessUpdateRequest
 from app.services.billing_service import BillingService
+from app.services.plan_access_service import PlanAccessService, build_access_context
 
 router = APIRouter(prefix="/billing", tags=["Plans & Razorpay Payments"])
 
@@ -48,6 +50,37 @@ def admin_update_plan(
 ):
     """Admin-only: Update price, duration_days, unlocked versions, or active status."""
     return BillingService.update_plan(plan_id, body)
+
+
+@router.get("/admin/access", response_model=PlanAccessCatalogResponse)
+def admin_plan_access_catalog(
+    admin_user: CurrentUser = Depends(require_permission("billing.view", "billing.manage")),
+):
+    """Admin-only: every plan and the sections or rows it unlocks."""
+    return PlanAccessService.list_catalog(active_only=False)
+
+
+@router.get("/admin/plans/{plan_id}/access", response_model=PlanAccessResponse)
+def admin_get_plan_access(
+    plan_id: str,
+    admin_user: CurrentUser = Depends(require_permission("billing.view", "billing.manage")),
+):
+    """Admin-only: sections and selected rows attached to one plan."""
+    return PlanAccessService.get_plan_access(plan_id)
+
+
+@router.put("/admin/plans/{plan_id}/access", response_model=PlanAccessResponse)
+def admin_replace_plan_access(
+    plan_id: str,
+    body: PlanAccessUpdateRequest,
+    admin_user: CurrentUser = Depends(require_permission("billing.manage")),
+):
+    """
+    Admin-only: replace which sections or selected rows this plan unlocks.
+    Use scope=section for a whole section, or scope=partial with resource_ids.
+    Send rules=[] to clear plan gating for this plan.
+    """
+    return PlanAccessService.replace_plan_access(plan_id, body)
 
 
 @router.get("/admin/plans", response_model=List[PlanResponse])
@@ -141,6 +174,18 @@ def admin_user_billing(
 
 # ---------- 2. User Plan Discovery ----------
 
+@router.get("/access", response_model=PlanAccessCatalogResponse)
+def public_plan_access_catalog():
+    """Which active plans unlock which sections or selected rows."""
+    return PlanAccessService.list_catalog(active_only=True)
+
+
+@router.get("/plans/{plan_id}/access", response_model=PlanAccessResponse)
+def public_plan_access(plan_id: str):
+    """Sections and selected rows unlocked by one plan."""
+    return PlanAccessService.get_plan_access(plan_id)
+
+
 @router.get("/plans", response_model=List[PlanResponse])
 def list_plans_for_user(
     project_category_id: Optional[str] = Query(default=None),
@@ -213,6 +258,30 @@ async def razorpay_webhook(request: Request):
 def get_my_entitlements(user: CurrentUser = Depends(get_current_user)):
     """Return active unlocked versions per category and all time-based entitlements."""
     return BillingService.get_user_access_summary(user_id=user.id, role=user.role)
+
+
+@router.get("/me/access", response_model=UserAccessSummaryResponse)
+def get_my_plan_access(user: CurrentUser = Depends(get_current_user)):
+    """Owned plans, unlocked versions, and which sections are locked for this user."""
+    return BillingService.get_user_access_summary(user_id=user.id, role=user.role)
+
+
+@router.get("/guest/access", response_model=UserAccessSummaryResponse)
+def get_guest_plan_access(user: Optional[CurrentUser] = Depends(get_optional_current_user)):
+    """Guest or logged-in access snapshot. Guests only see free v1 content."""
+    if user:
+        return BillingService.get_user_access_summary(user_id=user.id, role=user.role)
+    ctx = build_access_context(None)
+    return UserAccessSummaryResponse(
+        user_id="",
+        role="guest",
+        has_full_admin_access=False,
+        active_versions_by_category={"global": [1]},
+        entitlements=[],
+        owned_plan_ids=[],
+        unlocked_sections=ctx.unlocked_section_names(),
+        locked_sections=ctx.locked_section_names(),
+    )
 
 
 @router.get("/me/payments", response_model=List[PaymentResponse])

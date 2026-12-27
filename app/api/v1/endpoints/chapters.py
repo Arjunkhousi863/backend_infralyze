@@ -14,6 +14,12 @@ from app.schemas.chapters import (
     ChapterUpdateRequest,
 )
 from app.services.chapters_service import ChaptersService
+from app.services.plan_access_service import (
+    build_access_context,
+    filter_accessible,
+    paginate,
+    require_accessible,
+)
 
 router = APIRouter(prefix="/chapters", tags=["Chapters"])
 
@@ -141,13 +147,13 @@ def list_chapters(
     Omit project_category_id to return every chapter.
     Pass it to load the chapters for the selected project category.
     """
-    return ChaptersService.list_all(
+    rows = ChaptersService.list_all(
         project_category_id=str(project_category_id) if project_category_id else None,
         data_version=data_version,
         search=search,
-        limit=limit,
-        offset=offset,
     )
+    rows = filter_accessible(build_access_context(user), "chapters", rows)
+    return paginate(rows, limit, offset)
 
 
 @router.get("/{chapter_id}", response_model=ChapterResponse)
@@ -156,4 +162,5 @@ def get_chapter(
     user: CurrentUser = Depends(get_current_user),
 ):
     """Authenticated: get one chapter by id."""
-    return ChaptersService.get_by_id(str(chapter_id))
+    chapter = ChaptersService.get_by_id(str(chapter_id))
+    return require_accessible(build_access_context(user), "chapters", chapter)

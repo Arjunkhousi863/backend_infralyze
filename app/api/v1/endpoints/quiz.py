@@ -1,7 +1,7 @@
 from typing import List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Body, Depends, Query, Response
 
 from app.core.permissions import require_permission, require_write_permission
 from app.core.security import CurrentUser, get_current_user, get_optional_current_user
@@ -15,6 +15,7 @@ from app.schemas.quiz import (
     QuizScoreResponse,
     QuizSettingsResponse,
     QuizSettingsUpdateRequest,
+    QuizStartRequest,
     QuizStartResponse,
     QuizSubmitRequest,
 )
@@ -32,19 +33,39 @@ def get_quiz_settings():
 
 
 @router.post("/start", response_model=QuizStartResponse)
-def start_quiz(user: Optional[CurrentUser] = Depends(get_optional_current_user)):
+def start_quiz(
+    response: Response,
+    body: Optional[QuizStartRequest] = Body(default=None),
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
+):
     """
     Start a test without login.
-    Returns a random set of questions (count from quiz settings). Correct answers are hidden.
-    Keep attempt_id + guest_token for submit/result.
+    Every request returns a new random set of questions (count from quiz settings).
+    Logged-in users get questions they have not recently seen when the bank allows it.
+    Optionally send previous_attempt_id + guest_token to avoid repeating that paper.
+    Correct answers are hidden. Keep attempt_id + guest_token for submit/result.
     """
-    return QuizService.start_test(user_id=user.id if user else None)
+    response.headers["Cache-Control"] = "no-store"
+    return QuizService.start_test(
+        user_id=user.id if user else None,
+        previous_attempt_id=body.previous_attempt_id if body else None,
+        guest_token=body.guest_token if body else None,
+    )
 
 
 @router.post("/retake", response_model=QuizStartResponse)
-def retake_quiz(user: Optional[CurrentUser] = Depends(get_optional_current_user)):
-    """Retake: starts a brand-new attempt with a fresh random question set. No login required."""
-    return QuizService.retake_test(user_id=user.id if user else None)
+def retake_quiz(
+    response: Response,
+    body: Optional[QuizStartRequest] = Body(default=None),
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
+):
+    """Retake: new attempt with a fresh random question set. No login required."""
+    response.headers["Cache-Control"] = "no-store"
+    return QuizService.retake_test(
+        user_id=user.id if user else None,
+        previous_attempt_id=body.previous_attempt_id if body else None,
+        guest_token=body.guest_token if body else None,
+    )
 
 
 @router.post("/submit", response_model=QuizScoreResponse)

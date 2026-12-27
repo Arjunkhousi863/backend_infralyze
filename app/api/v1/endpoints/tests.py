@@ -13,6 +13,12 @@ from app.schemas.tests import (
     TestResponse,
     TestUpdateRequest,
 )
+from app.services.plan_access_service import (
+    build_access_context,
+    filter_accessible,
+    paginate,
+    require_accessible,
+)
 from app.services.tests_service import TestsService
 
 router = APIRouter(prefix="/tests", tags=["Tests"])
@@ -139,15 +145,15 @@ def list_tests(
     user: CurrentUser = Depends(get_current_user),
 ):
     """Authenticated: list tests newest first."""
-    return TestsService.list_all(
+    rows = TestsService.list_all(
         test_type=test_type,
         test_on=test_on,
         test_material=test_material,
         data_version=data_version,
         search=search,
-        limit=limit,
-        offset=offset,
     )
+    rows = filter_accessible(build_access_context(user), "tests", rows)
+    return paginate(rows, limit, offset)
 
 
 @router.get("/{test_id}", response_model=TestResponse)
@@ -156,4 +162,5 @@ def get_test(
     user: CurrentUser = Depends(get_current_user),
 ):
     """Authenticated: get one test by id."""
-    return TestsService.get_by_id(str(test_id))
+    test = TestsService.get_by_id(str(test_id))
+    return require_accessible(build_access_context(user), "tests", test)

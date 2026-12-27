@@ -4,7 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 
 from app.core.permissions import require_permission, require_write_permission
-from app.core.security import CurrentUser
+from app.core.security import CurrentUser, get_optional_current_user
 from app.schemas.labs import (
     LabCreateRequest,
     LabDeleteResponse,
@@ -14,6 +14,12 @@ from app.schemas.labs import (
     LabUpdateRequest,
 )
 from app.services.labs_service import LabsService
+from app.services.plan_access_service import (
+    build_access_context,
+    filter_accessible,
+    paginate,
+    require_accessible,
+)
 
 router = APIRouter(prefix="/labs", tags=["Labs"])
 
@@ -148,17 +154,22 @@ def list_labs(
     search: Optional[str] = Query(default=None, min_length=1, max_length=200),
     limit: Optional[int] = Query(default=None, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
     """Public: list labs by admin sort_order. Filter by lab_type or name search."""
-    return LabsService.list_all(
+    rows = LabsService.list_all(
         lab_type=lab_type,
         search=search,
-        limit=limit,
-        offset=offset,
     )
+    rows = filter_accessible(build_access_context(user), "labs", rows)
+    return paginate(rows, limit, offset)
 
 
 @router.get("/{lab_id}", response_model=LabResponse)
-def get_lab(lab_id: UUID):
+def get_lab(
+    lab_id: UUID,
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
+):
     """Public: get one lab by id, including logo_url when present."""
-    return LabsService.get_by_id(str(lab_id))
+    lab = LabsService.get_by_id(str(lab_id))
+    return require_accessible(build_access_context(user), "labs", lab)

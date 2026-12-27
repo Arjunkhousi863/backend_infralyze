@@ -1,7 +1,6 @@
-import random
 import secrets
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set
 
 from fastapi import HTTPException, status
 
@@ -48,6 +47,61 @@ def _to_public_question(row: Dict[str, Any]) -> QuizPublicQuestion:
         question=row["question"],
         options=list(row.get("options") or []),
     )
+
+
+_RNG = secrets.SystemRandom()
+_QUESTION_ID_PAGE_SIZE = 1000
+_RECENT_ATTEMPT_LOOKBACK = 80
+
+
+def _as_id_list(values: Optional[Iterable[Any]]) -> List[str]:
+    ids: List[str] = []
+    seen: Set[str] = set()
+    for value in values or []:
+        qid = str(value)
+        if qid and qid not in seen:
+            seen.add(qid)
+            ids.append(qid)
+    return ids
+
+
+def _fetch_all_question_ids(admin: Any) -> List[str]:
+    ids: List[str] = []
+    offset = 0
+    while True:
+        rows = (
+            admin.table("quiz_questions")
+            .select("id")
+            .range(offset, offset + _QUESTION_ID_PAGE_SIZE - 1)
+            .execute()
+            .data
+            or []
+        )
+        ids.extend(str(row["id"]) for row in rows if row.get("id"))
+        if len(rows) < _QUESTION_ID_PAGE_SIZE:
+            break
+        offset += _QUESTION_ID_PAGE_SIZE
+    return ids
+
+
+def _pick_fresh_question_ids(
+    all_ids: Sequence[str],
+    pick_count: int,
+    avoid_ids: Sequence[str],
+) -> List[str]:
+    """Pick a shuffled set, preferring questions the player has not just seen."""
+    avoid = set(avoid_ids)
+    unseen = [qid for qid in all_ids if qid not in avoid]
+    if len(unseen) >= pick_count:
+        selected = _RNG.sample(unseen, pick_count)
+    else:
+        selected = list(unseen)
+        leftover = [qid for qid in all_ids if qid not in set(selected)]
+        need = pick_count - len(selected)
+        if need > 0 and leftover:
+            selected.extend(_RNG.sample(leftover, min(need, len(leftover))))
+    _RNG.shuffle(selected)
+    return selected
 
 
 def _to_attempt_summary(row: Dict[str, Any]) -> QuizAttemptSummary:
@@ -205,25 +259,90 @@ class QuizService:
     # ---------- User test flow ----------
 
     @staticmethod
-    def start_test(user_id: Optional[str] = None) -> QuizStartResponse:
+    def _seen_question_ids(
+        admin: Any,
+        user_id: Optional[str],
+        previous_attempt_id: Optional[str],
+        guest_token: Optional[str],
+        pick_count: int,
+        pool_size: int,
+    ) -> List[str]:
+        seen: List[str] = []
+        seen_set: Set[str] = set()
+
+        def add_ids(values: Optional[Iterable[Any]]) -> None:
+            for qid in _as_id_list(values):
+                if qid not in seen_set:
+                    seen_set.add(qid)
+                    seen.append(qid)
+
+        if previous_attempt_id:
+            try:
+                attempt = QuizService._load_attempt(previous_attempt_id)
+                QuizService._assert_attempt_access(
+                    attempt,
+                    user_id=user_id,
+                    guest_token=guest_token,
+                )
+                add_ids(attempt.get("question_ids"))
+            except HTTPException:
+                # A stale previous attempt must not block a new paper.
+                pass
+
+        if user_id:
+            try:
+                rows = (
+                    admin.table("quiz_attempts")
+                    .select("question_ids")
+                    .eq("user_id", user_id)
+                    .order("created_at", desc=True)
+                    .limit(_RECENT_ATTEMPT_LOOKBACK)
+                    .execute()
+                    .data
+                    or []
+                )
+            except Exception as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+            # Keep adding recent papers until too few unseen questions would remain.
+            for row in rows:
+                if pool_size - len(seen_set) <= pick_count:
+                    break
+                add_ids(row.get("question_ids"))
+
+        return seen
+
+    @staticmethod
+    def start_test(
+        user_id: Optional[str] = None,
+        previous_attempt_id: Optional[str] = None,
+        guest_token: Optional[str] = None,
+    ) -> QuizStartResponse:
         admin = get_supabase_admin()
         settings = QuizService.get_settings(include_available_count=False)
         desired = settings.questions_per_test
 
         try:
-            # Fetch ids only first for random selection across large pools.
-            id_rows = admin.table("quiz_questions").select("id").execute().data or []
+            all_ids = _fetch_all_question_ids(admin)
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
-        if not id_rows:
+        if not all_ids:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="No quiz questions are available.",
             )
 
-        pick_count = min(desired, len(id_rows))
-        selected_ids = [str(row["id"]) for row in random.sample(id_rows, pick_count)]
+        pick_count = min(desired, len(all_ids))
+        avoid_ids = QuizService._seen_question_ids(
+            admin,
+            user_id=user_id,
+            previous_attempt_id=previous_attempt_id,
+            guest_token=guest_token,
+            pick_count=pick_count,
+            pool_size=len(all_ids),
+        )
+        selected_ids = _pick_fresh_question_ids(all_ids, pick_count, avoid_ids)
 
         try:
             q_rows = (
@@ -282,9 +401,17 @@ class QuizService:
         )
 
     @staticmethod
-    def retake_test(user_id: Optional[str] = None) -> QuizStartResponse:
-        """Retake is a fresh random start (new attempt, new question set)."""
-        return QuizService.start_test(user_id=user_id)
+    def retake_test(
+        user_id: Optional[str] = None,
+        previous_attempt_id: Optional[str] = None,
+        guest_token: Optional[str] = None,
+    ) -> QuizStartResponse:
+        """Retake is a new attempt with a fresh random paper, avoiding the last set."""
+        return QuizService.start_test(
+            user_id=user_id,
+            previous_attempt_id=previous_attempt_id,
+            guest_token=guest_token,
+        )
 
     @staticmethod
     def _load_attempt(attempt_id: str) -> Dict[str, Any]:

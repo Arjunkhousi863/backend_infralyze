@@ -4,12 +4,17 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 
 from app.core.permissions import require_permission, require_write_permission
-from app.core.security import CurrentUser
+from app.core.security import CurrentUser, get_optional_current_user
 from app.schemas.project_categories import (
     ProjectCategoryCreateRequest,
     ProjectCategoryDeleteResponse,
     ProjectCategoryResponse,
     ProjectCategoryUpdateRequest,
+)
+from app.services.plan_access_service import (
+    build_access_context,
+    filter_accessible,
+    require_accessible,
 )
 from app.services.project_categories_service import ProjectCategoriesService
 
@@ -17,9 +22,12 @@ router = APIRouter(prefix="/project-categories", tags=["Project Categories"])
 
 
 @router.get("", response_model=List[ProjectCategoryResponse])
-def list_project_categories():
+def list_project_categories(
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
+):
     """Public: list project categories ordered by sort_order."""
-    return ProjectCategoriesService.list_all()
+    rows = ProjectCategoriesService.list_all()
+    return filter_accessible(build_access_context(user), "sors", rows)
 
 
 @router.get("/admin", response_model=List[ProjectCategoryResponse])

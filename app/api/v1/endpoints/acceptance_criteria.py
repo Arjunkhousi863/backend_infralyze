@@ -14,6 +14,12 @@ from app.schemas.acceptance_criteria import (
 )
 from app.schemas.change_requests import ChangeRequestResponse
 from app.services.acceptance_criteria_service import AcceptanceCriteriaService
+from app.services.plan_access_service import (
+    build_access_context,
+    filter_accessible,
+    paginate,
+    require_accessible,
+)
 
 router = APIRouter(prefix="/acceptance-criteria", tags=["Acceptance Criteria"])
 
@@ -133,12 +139,12 @@ def list_acceptance_criteria(
     user: CurrentUser = Depends(get_current_user),
 ):
     """Authenticated: list acceptance criteria newest first."""
-    return AcceptanceCriteriaService.list_all(
+    rows = AcceptanceCriteriaService.list_all(
         search=search,
         data_version=data_version,
-        limit=limit,
-        offset=offset,
     )
+    rows = filter_accessible(build_access_context(user), "acceptance_criteria", rows)
+    return paginate(rows, limit, offset)
 
 
 @router.get("/{criteria_id}", response_model=AcceptanceCriteriaResponse)
@@ -147,4 +153,5 @@ def get_acceptance_criteria(
     user: CurrentUser = Depends(get_current_user),
 ):
     """Authenticated: get one acceptance criteria record by id."""
-    return AcceptanceCriteriaService.get_by_id(str(criteria_id))
+    criteria = AcceptanceCriteriaService.get_by_id(str(criteria_id))
+    return require_accessible(build_access_context(user), "acceptance_criteria", criteria)

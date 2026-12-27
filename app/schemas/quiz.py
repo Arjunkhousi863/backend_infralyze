@@ -145,6 +145,11 @@ class QuizPublicQuestion(BaseModel):
     options: List[str]
 
 
+class QuizStartRequest(BaseModel):
+    previous_attempt_id: Optional[str] = None
+    guest_token: Optional[str] = None
+
+
 class QuizStartResponse(BaseModel):
     attempt_id: str
     guest_token: Optional[str] = None

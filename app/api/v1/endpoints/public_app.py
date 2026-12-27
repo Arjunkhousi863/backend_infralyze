@@ -8,7 +8,7 @@ Existing resource routes are unchanged; these are the clean app-facing aliases.
 from typing import List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, Query, Request, Response, UploadFile
 
 from app.core.security import CurrentUser, get_optional_current_user
 from app.schemas.auth import (
@@ -33,6 +33,7 @@ from app.schemas.quiz import (
     QuizResultResponse,
     QuizScoreResponse,
     QuizSettingsResponse,
+    QuizStartRequest,
     QuizStartResponse,
     QuizSubmitRequest,
 )
@@ -43,6 +44,12 @@ from app.services.contact_messages_service import ContactMessagesService
 from app.services.feedback_service import FeedbackService
 from app.services.important_links_service import ImportantLinksService
 from app.services.labs_service import LabsService
+from app.services.plan_access_service import (
+    build_access_context,
+    filter_accessible,
+    paginate,
+    require_accessible,
+)
 from app.services.project_categories_service import ProjectCategoriesService
 from app.services.quiz_service import QuizService
 from app.services.role_permissions_service import RolePermissionsService
@@ -122,9 +129,12 @@ def public_list_important_links():
 
 
 @router.get("/project-categories", response_model=List[ProjectCategoryResponse])
-def public_list_project_categories():
+def public_list_project_categories(
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
+):
     """List project categories (SORs)."""
-    return ProjectCategoriesService.list_all()
+    rows = ProjectCategoriesService.list_all()
+    return filter_accessible(build_access_context(user), "sors", rows)
 
 
 @router.get("/test-materials/standard", response_model=List[TestMaterialResponse])
@@ -139,20 +149,25 @@ def public_list_labs(
     search: Optional[str] = Query(default=None, min_length=1, max_length=200),
     limit: Optional[int] = Query(default=None, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
     """List labs by admin sort_order."""
-    return LabsService.list_all(
+    rows = LabsService.list_all(
         lab_type=lab_type,
         search=search,
-        limit=limit,
-        offset=offset,
     )
+    rows = filter_accessible(build_access_context(user), "labs", rows)
+    return paginate(rows, limit, offset)
 
 
 @router.get("/labs/{lab_id}", response_model=LabResponse)
-def public_get_lab(lab_id: UUID):
+def public_get_lab(
+    lab_id: UUID,
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
+):
     """Get one lab."""
-    return LabsService.get_by_id(str(lab_id))
+    lab = LabsService.get_by_id(str(lab_id))
+    return require_accessible(build_access_context(user), "labs", lab)
 
 
 @router.get("/role-permissions", response_model=RolePermissionMatrixResponse)
@@ -170,15 +185,33 @@ def public_quiz_settings():
 
 
 @router.post("/quiz/start", response_model=QuizStartResponse)
-def public_quiz_start(user: Optional[CurrentUser] = Depends(get_optional_current_user)):
-    """Start a quiz attempt (login optional)."""
-    return QuizService.start_test(user_id=user.id if user else None)
+def public_quiz_start(
+    response: Response,
+    body: Optional[QuizStartRequest] = Body(default=None),
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
+):
+    """Start a quiz attempt with a new random question set (login optional)."""
+    response.headers["Cache-Control"] = "no-store"
+    return QuizService.start_test(
+        user_id=user.id if user else None,
+        previous_attempt_id=body.previous_attempt_id if body else None,
+        guest_token=body.guest_token if body else None,
+    )
 
 
 @router.post("/quiz/retake", response_model=QuizStartResponse)
-def public_quiz_retake(user: Optional[CurrentUser] = Depends(get_optional_current_user)):
-    """Start a fresh quiz attempt."""
-    return QuizService.retake_test(user_id=user.id if user else None)
+def public_quiz_retake(
+    response: Response,
+    body: Optional[QuizStartRequest] = Body(default=None),
+    user: Optional[CurrentUser] = Depends(get_optional_current_user),
+):
+    """Start a fresh quiz attempt with different random questions."""
+    response.headers["Cache-Control"] = "no-store"
+    return QuizService.retake_test(
+        user_id=user.id if user else None,
+        previous_attempt_id=body.previous_attempt_id if body else None,
+        guest_token=body.guest_token if body else None,
+    )
 
 
 @router.post("/quiz/submit", response_model=QuizScoreResponse)

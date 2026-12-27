@@ -838,12 +838,26 @@ class BillingService:
         )
         entitlements = [_to_entitlement_response(r) for r in (res.data or [])]
         active_map = {k: sorted(v) for k, v in _active_versions_map(user_id).items()}
+        from app.core.security import CurrentUser
+        from app.services.plan_access_service import build_access_context
+
+        access_user = CurrentUser(
+            user_id=user_id,
+            access_token="",
+            claims={},
+            profile={"id": user_id, "role": role},
+        )
+        access_ctx = build_access_context(access_user)
+        owned_plan_ids = sorted(access_ctx.owned_plan_ids)
         return UserAccessSummaryResponse(
             user_id=user_id,
             role=role,
             has_full_admin_access=(role in ("admin", "maintainer")),
             active_versions_by_category=active_map,
             entitlements=entitlements,
+            owned_plan_ids=owned_plan_ids,
+            unlocked_sections=access_ctx.unlocked_section_names(),
+            locked_sections=access_ctx.locked_section_names(),
         )
 
     @staticmethod

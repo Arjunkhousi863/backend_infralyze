@@ -14,6 +14,12 @@ from app.schemas.chapter_items import (
     ChapterItemUpdateRequest,
 )
 from app.services.chapter_items_service import ChapterItemsService
+from app.services.plan_access_service import (
+    build_access_context,
+    filter_chapter_items,
+    paginate,
+    require_accessible,
+)
 
 router = APIRouter(prefix="/chapter-items", tags=["Chapter Items"])
 
@@ -141,13 +147,13 @@ def list_chapter_items(
     Omit chapter_id to return every item.
     Pass it to load the items for the selected chapter.
     """
-    return ChapterItemsService.list_all(
+    rows = ChapterItemsService.list_all(
         chapter_id=str(chapter_id) if chapter_id else None,
         data_version=data_version,
         search=search,
-        limit=limit,
-        offset=offset,
     )
+    rows = filter_chapter_items(build_access_context(user), rows)
+    return paginate(rows, limit, offset)
 
 
 @router.get("/{item_id}", response_model=ChapterItemResponse)
@@ -156,4 +162,7 @@ def get_chapter_item(
     user: CurrentUser = Depends(get_current_user),
 ):
     """Authenticated: get one chapter item by id."""
-    return ChapterItemsService.get_by_id(str(item_id))
+    item = ChapterItemsService.get_by_id(str(item_id))
+    ctx = build_access_context(user)
+    require_accessible(ctx, "chapter_items", item)
+    return filter_chapter_items(ctx, [item])[0]

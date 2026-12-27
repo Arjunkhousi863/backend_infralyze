@@ -169,6 +169,7 @@ Base prefix: `/api/v1`
 2. Copy and run **`migrations/001_plans_payments_entitlements.sql`**.
 3. Copy and run **`migrations/020_default_v1_plan.sql`**.
 4. Copy and run **`migrations/023_delete_account_keep_payments.sql`** before using delete-account.
+5. Copy and run **`migrations/024_plan_access_rules.sql`** so admins can put a whole section or selected rows under a plan.
 5. What these safe, additive migrations do:
    - Adds `data_version integer NOT NULL DEFAULT 1` to `chapters`, `chapter_items`, `chapter_item_tests`, `tests`, `circulars`, `codes`, and `acceptance_criteria` (all existing rows automatically become **v1**).
    - Creates `public.plans`, `public.payments`, and `public.user_entitlements` with Row Level Security enabled.
@@ -198,6 +199,13 @@ Base prefix: `/api/v1`
 | `POST` | `/api/v1/billing/payments/failed` | Bearer JWT | Record a cancelled or failed checkout. |
 | `POST` | `/api/v1/billing/payments/webhook` | Razorpay Webhook | Server-to-server backup for `payment.captured`, `payment.failed`, and `refund.processed`. |
 | `GET` | `/api/v1/billing/me/entitlements` | Bearer JWT | View active unlocked versions per category and expiry dates. |
+| `GET` | `/api/v1/billing/me/access` | Bearer JWT | Owned plans, unlocked versions, and locked sections for the current user. |
+| `GET` | `/api/v1/billing/guest/access` | Optional JWT | Guest or logged-in access snapshot. Guests keep free v1 content. |
+| `GET` | `/api/v1/billing/access` | Public | Active plans and the sections or selected rows each plan unlocks. |
+| `GET` | `/api/v1/billing/plans/{plan_id}/access` | Public | Access rules for one plan. |
+| `GET` | `/api/v1/billing/admin/access` | Admin JWT | All plans and their section/row access rules. |
+| `GET` | `/api/v1/billing/admin/plans/{plan_id}/access` | Admin JWT | Access rules for one plan. |
+| `PUT` | `/api/v1/billing/admin/plans/{plan_id}/access` | Admin JWT | Replace a plan's section or partial-row unlocks. Send `rules: []` to clear. |
 | `GET` | `/api/v1/billing/me/payments` | Bearer JWT | Current user's payment history and whether each purchased plan is active. |
 | `GET` | `/api/v1/billing/admin/summary` | Admin JWT | Payment totals, revenue, and active/expired plan counts. |
 | `GET` | `/api/v1/billing/admin/payments` | Admin JWT | All payments with buyer, plan, status, and whether access is active. Filter with `?status=paid`. |
@@ -205,7 +213,18 @@ Base prefix: `/api/v1`
 | `GET` | `/api/v1/billing/admin/entitlements` | Admin JWT | All user plan entitlements. Use `?active_only=true` for currently active plans. |
 | `GET` | `/api/v1/billing/admin/users/{user_id}` | Admin JWT | One user's purchases, entitlements, and active/inactive plan status. |
 
-App aliases: `/api/v1/user/billing/plans`, `/api/v1/user/billing/payments/create-order`, `/api/v1/user/billing/payments/verify`, `/api/v1/user/billing/me/payments`, `/api/v1/user/billing/me/entitlements`.
+App aliases: `/api/v1/user/billing/plans`, `/api/v1/user/billing/payments/create-order`, `/api/v1/user/billing/payments/verify`, `/api/v1/user/billing/me/payments`, `/api/v1/user/billing/me/entitlements`, `/api/v1/user/billing/me/access`, `/api/v1/user/billing/guest/access`, `/api/v1/user/billing/access`.
+
+### E. Content access after a plan is bought
+1. Existing checkout stays the same: create order → Razorpay → verify/webhook → entitlement.
+2. Admin attaches access on the web panel with `PUT /api/v1/billing/admin/plans/{plan_id}/access`.
+   - Whole section: `{"section":"labs","scope":"section"}`
+   - Part of a section: `{"section":"circulars","scope":"partial","resource_ids":["..."]}`
+   - SOR rows can be a category, chapter, or chapter item id.
+3. Content with `data_version` 2+ stays locked until the user owns that version.
+4. Content attached to a plan stays hidden in lists. Opening it returns HTTP `403` with `detail.code = PLAN_REQUIRED` and the plans to buy.
+5. Admin and maintainer still see every row. Guests keep free v1 content that is not attached to a plan.
+6. After payment verify, the app must reload `/billing/me/access` and retry the content API.
 
 ### D. Test checkout pages
 1. Start the API: `uvicorn app.main:app --reload --port 8000`
