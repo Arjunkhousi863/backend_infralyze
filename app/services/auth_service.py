@@ -26,6 +26,7 @@ from app.schemas.auth import (
     PhoneOtpSendRequest,
     PhoneOtpVerifyRequest,
     RefreshTokenRequest,
+    ResetPasswordRequest,
     UpdateProfileRequest,
     UserProfileResponse,
 )
@@ -404,14 +405,22 @@ class AuthService:
 
     @staticmethod
     def forgot_password(body: ForgotPasswordRequest) -> MessageResponse:
-        settings = get_settings()
-        redirect_to = body.redirect_to or f"{settings.FRONTEND_URL.rstrip('/')}/reset-password"
-        anon = get_supabase_anon()
+        from app.services.password_reset_service import password_reset_redirect
+
+        redirect_to = password_reset_redirect(body.redirect_to)
+        # The backend cannot retain a PKCE verifier between requests.
+        anon = get_supabase_anon_implicit()
         try:
             anon.auth.reset_password_email(body.email, options={"redirect_to": redirect_to})
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
         return MessageResponse(message="If an email/password account exists, a reset link has been sent.")
+
+    @staticmethod
+    def reset_password(body: ResetPasswordRequest) -> MessageResponse:
+        from app.services.password_reset_service import reset_password
+
+        return reset_password(body)
 
     # ---------- 2. Google OAuth ----------
 

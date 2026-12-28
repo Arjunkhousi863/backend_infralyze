@@ -23,6 +23,7 @@ from app.schemas.auth import (
     PhoneOtpSendRequest,
     PhoneOtpVerifyRequest,
     RefreshTokenRequest,
+    ResetPasswordRequest,
 )
 from app.schemas.contact_messages import ContactMessageCreateRequest, ContactMessageResponse
 from app.schemas.feedback import FeedbackCreateRequest, FeedbackResponse
@@ -76,6 +77,12 @@ def public_login_email(body: EmailLoginRequest, request: Request):
 def public_forgot_password(body: ForgotPasswordRequest):
     """Send password-reset email."""
     return AuthService.forgot_password(body)
+
+
+@router.post("/auth/password/reset", response_model=MessageResponse)
+def public_reset_password(body: ResetPasswordRequest):
+    """Set a new password using the recovery token from the emailed reset link."""
+    return AuthService.reset_password(body)
 
 
 @router.get("/auth/google/url", response_model=GoogleOAuthUrlResponse)

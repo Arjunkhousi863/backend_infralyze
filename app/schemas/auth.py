@@ -38,10 +38,14 @@ class EmailLoginRequest(BaseModel):
 
 class ForgotPasswordRequest(BaseModel):
     email: EmailStr
-    redirect_to: Optional[str] = None
+    redirect_to: Optional[str] = Field(
+        default=None,
+        description="Optional trusted frontend URL. The reset link always opens /reset-password.",
+    )
 
 
 class ResetPasswordRequest(BaseModel):
+    access_token: str = Field(..., min_length=1, description="Recovery access_token from the reset link URL fragment")
     new_password: str = Field(..., min_length=6, max_length=128)
 
 

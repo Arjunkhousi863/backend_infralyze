@@ -109,7 +109,15 @@ Base prefix: `/api/v1`
 |---|---|---|---|
 | `POST` | `/api/v1/auth/register/email` | Public | Register new email/password user (`first_name`, `last_name`, `mobile`, `email`, `password`). Rejects duplicates. |
 | `POST` | `/api/v1/auth/login/email` | Public | Login existing or new email/password user. Records `login_events` (`method='password'`). |
-| `POST` | `/api/v1/auth/password/forgot` | Public | Send Supabase password reset email. |
+| `POST` | `/api/v1/auth/password/forgot` | Public | Send Supabase password reset email. Body: `{"email":"user@example.com"}`. |
+| `POST` | `/api/v1/auth/password/reset` | Recovery token | Set a new password. Body: `{"access_token":"...","new_password":"..."}`. Alias: `/api/v1/public/auth/password/reset`. |
+
+### Password reset
+1. Set `FRONTEND_URL` to the website URL (`https://infralyze.in` in production).
+2. Apply the URL and recovery email settings in `supabase/config.toml` and `supabase/templates/recovery.html`.
+3. The email opens `/reset-password#access_token=...&refresh_token=...&type=recovery`. The web page sends the fragment's `access_token` and the new password to `/api/v1/auth/password/reset`.
+4. A successful reset signs out all existing sessions. The user then logs in with the new password.
+5. An invalid, expired, or already used link returns HTTP `400` with `detail.code = INVALID_RESET_TOKEN`.
 
 ### Google OAuth
 | Method | Endpoint | Auth | Description |

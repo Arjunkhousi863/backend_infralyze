@@ -1,0 +1,29 @@
+# Infralyze password reset configuration.
+# Hosted project: copy these values into Supabase Dashboard -> Authentication.
+# If you already have a Supabase CLI config, merge these settings into it.
+# Do not push this partial file over a hosted project without reviewing the diff.
+
+project_id = "infralyze"
+
+[auth]
+site_url = "https://infralyze.in"
+additional_redirect_urls = [
+  "https://infralyze.in/reset-password",
+  "https://www.infralyze.in/reset-password",
+  "https://web-infralyze.onrender.com/reset-password",
+  "http://localhost:5173/reset-password",
+  "http://localhost:3000/reset-password",
+  "https://infralyze.in/auth/google/callback",
+  "https://www.infralyze.in/auth/google/callback",
+  "https://web-infralyze.onrender.com/auth/google/callback",
+  "http://localhost:5173/auth/google/callback",
+  "http://localhost:3000/auth/google/callback",
+  "https://infralyze.in/auth/callback"
+]
+
+[auth.email]
+minimum_password_length = 6
+
+[auth.email.template.recovery]
+subject = "Reset your Infralyze password"
+content_path = "./supabase/templates/recovery.html"

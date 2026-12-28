@@ -16,6 +16,7 @@ from app.schemas.auth import (
     PhoneOtpSendRequest,
     PhoneOtpVerifyRequest,
     RefreshTokenRequest,
+    ResetPasswordRequest,
     UpdateProfileRequest,
     UserProfileResponse,
 )
@@ -43,6 +44,12 @@ def login_email(body: EmailLoginRequest, request: Request):
 def forgot_password(body: ForgotPasswordRequest):
     """Send a Supabase password reset email."""
     return AuthService.forgot_password(body)
+
+
+@router.post("/password/reset", response_model=MessageResponse)
+def reset_password(body: ResetPasswordRequest):
+    """Set a new password using the recovery token from the emailed reset link."""
+    return AuthService.reset_password(body)
 
 
 # ---------- 2. Google OAuth ----------
