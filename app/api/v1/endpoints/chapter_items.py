@@ -143,7 +143,7 @@ def list_chapter_items(
     user: CurrentUser = Depends(get_current_user),
 ):
     """
-    Authenticated: list chapter items.
+    Authenticated: list chapter items. Locked rows stay visible with rates, descriptions, and tests removed.
     Omit chapter_id to return every item.
     Pass it to load the items for the selected chapter.
     """

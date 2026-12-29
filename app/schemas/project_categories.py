@@ -1,9 +1,11 @@
 from datetime import datetime
-from typing import Optional
+from typing import List, Optional
 
 import re
 
 from pydantic import BaseModel, Field, field_validator
+
+from app.schemas.plan_access import UnlockPlanResponse
 
 
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -109,6 +111,8 @@ class ProjectCategoryResponse(BaseModel):
     coming_soon: bool
     icon: str
     created_at: datetime
+    locked: bool = False
+    plans: List[UnlockPlanResponse] = Field(default_factory=list)
 
 
 class ProjectCategoryDeleteResponse(BaseModel):

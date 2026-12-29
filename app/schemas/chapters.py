@@ -1,8 +1,10 @@
 from datetime import datetime
-from typing import Optional
+from typing import List, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.schemas.plan_access import UnlockPlanResponse
 
 
 def _clean_required(value: str, label: str) -> str:
@@ -90,6 +92,8 @@ class ChapterResponse(BaseModel):
     added_by: Optional[str] = None
     added_by_name: Optional[str] = None
     created_at: datetime
+    locked: bool = False
+    plans: List[UnlockPlanResponse] = Field(default_factory=list)
 
 
 class ChapterDeleteResponse(BaseModel):

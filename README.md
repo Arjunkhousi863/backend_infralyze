@@ -234,7 +234,7 @@ App aliases: `/api/v1/user/billing/plans`, `/api/v1/user/billing/payments/create
    - SOR rows can be a category, chapter, or chapter item id.
    - Plan create has no Project category field. That old field does not control access.
 3. Content with `data_version` 2+ stays locked until the user owns that version. Version unlocks are global; SOR category is chosen in the plan access rules.
-4. Content attached to a plan stays hidden in lists. Opening it returns HTTP `403` with `detail.code = PLAN_REQUIRED` and the plans to buy.
+4. Locked rows stay in list APIs with `locked: true`, the unlocking `plans`, and protected fields removed. Opening a locked row still returns HTTP `403` with `detail.code = PLAN_REQUIRED` and the plans to buy.
 5. Admin and maintainer still see every row. Guests keep free v1 content that is not attached to a plan.
 6. After payment verify, the app must reload `/billing/me/access` and retry the content API.
 

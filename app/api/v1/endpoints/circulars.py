@@ -172,7 +172,7 @@ def list_circulars(
     offset: int = Query(default=0, ge=0),
     user: CurrentUser = Depends(get_current_user),
 ):
-    """Authenticated: list circulars, including file URLs for viewing and download."""
+    """Authenticated: list circulars. Locked rows stay visible with file URLs removed."""
     rows = CircularsService.list_all(
         category=category,
         issued_by=issued_by,

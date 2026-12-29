@@ -8,6 +8,7 @@ from app.core.security import CurrentUser
 from app.core.supabase import get_supabase_admin
 from app.schemas.plan_access import (
     PLAN_ACCESS_SECTIONS,
+    UnlockPlanResponse,
     PlanAccessCatalogResponse,
     PlanAccessItemResponse,
     PlanAccessOption,
@@ -368,20 +369,102 @@ def _hydrate_chapter_categories(ctx: AccessContext, chapter_ids: Sequence[str]) 
             ctx.chapter_category[str(row["id"])] = str(row["project_category_id"])
 
 
+_LOCKED_FIELDS: Dict[str, Dict[str, Any]] = {
+    "circulars": {
+        "description": None,
+        "description_json": None,
+        "file_path": "",
+        "file_name": None,
+        "file_url": None,
+        "download_url": None,
+    },
+    "chapter_items": {
+        "description": None,
+        "scope": None,
+        "material": [],
+        "job_mix_formula": None,
+        "construction_operation": None,
+        "construction_operations": [],
+        "opening_to_traffic": None,
+        "tips_and_tricks": None,
+        "rate": None,
+        "tests": [],
+    },
+    "chapters": {"description": None},
+    "tests": {"test_method": ""},
+    "labs": {
+        "contact_person": None,
+        "contact_mobile": None,
+        "address": None,
+        "email": None,
+        "website": None,
+        "description": None,
+        "map_url": None,
+    },
+    "acceptance_criteria": {"criteria_text": "", "criteria_json": None},
+    "sors": {},
+}
+
+
+def _unlock_plans(plans: Sequence[Dict[str, Any]]) -> List[UnlockPlanResponse]:
+    return [UnlockPlanResponse(**plan) for plan in plans]
+
+
+def _plans_for_locked_item(
+    ctx: AccessContext,
+    section: str,
+    item: Any,
+    category_id: Optional[str],
+) -> List[Dict[str, Any]]:
+    resource_id = _item_id(item)
+    plans = ctx.covering_plans(section, resource_id, _parent_ids_for_item(section, item, ctx))
+    if not ctx.version_allowed(_item_version(item), category_id) and not plans:
+        version = _item_version(item) or 1
+        for plan in ctx.plans_by_id.values():
+            unlocks = {int(v) for v in (plan.get("unlocks_versions") or [])}
+            if version in unlocks and not plan.get("is_default"):
+                price_paise = int(plan.get("price_paise") or 0)
+                plans.append(
+                    {
+                        "id": str(plan["id"]),
+                        "code": plan.get("code"),
+                        "name": plan.get("name"),
+                        "price_paise": price_paise,
+                        "price_inr": round(price_paise / 100.0, 2),
+                    }
+                )
+    return plans
+
+
+def _with_lock(item: Any, locked: bool, plans: Sequence[Dict[str, Any]], section: str) -> Any:
+    update: Dict[str, Any] = {"locked": locked, "plans": _unlock_plans(plans) if locked else []}
+    if locked:
+        update.update(_LOCKED_FIELDS.get(section, {}))
+    if hasattr(item, "model_copy"):
+        return item.model_copy(update=update)
+    if isinstance(item, dict):
+        copied = dict(item)
+        copied.update(update)
+        return copied
+    return item
+
+
 def filter_accessible(
     ctx: AccessContext,
     section: str,
     items: Sequence[Any],
 ) -> List[Any]:
-    if ctx.bypass:
-        return list(items)
+    """Keep every list row. Locked rows stay visible with protected fields stripped."""
     if section in {"chapter_items", "chapters"}:
         _hydrate_chapter_categories(
             ctx,
             [_item_chapter_id(item) or "" for item in items] if section == "chapter_items" else [],
         )
-    kept: List[Any] = []
+    marked: List[Any] = []
     for item in items:
+        if ctx.bypass:
+            marked.append(_with_lock(item, False, [], section))
+            continue
         category_id = _item_category_id(item)
         chapter_id = _item_chapter_id(item)
         if not category_id and chapter_id:
@@ -393,8 +476,12 @@ def filter_accessible(
             category_id=category_id,
             parent_ids=_parent_ids_for_item(section, item, ctx),
         ):
-            kept.append(item)
-    return kept
+            marked.append(_with_lock(item, False, [], section))
+            continue
+        marked.append(
+            _with_lock(item, True, _plans_for_locked_item(ctx, section, item, category_id), section)
+        )
+    return marked
 
 
 def require_accessible(
@@ -416,24 +503,7 @@ def require_accessible(
         parent_ids=_parent_ids_for_item(section, item, ctx),
     ):
         return item
-    version_blocked = not ctx.version_allowed(_item_version(item), category_id)
-    plans = ctx.covering_plans(section, resource_id, _parent_ids_for_item(section, item, ctx))
-    if version_blocked and not plans:
-        # Versioned paid content: offer plans that unlock this version.
-        version = _item_version(item) or 1
-        for plan in ctx.plans_by_id.values():
-            unlocks = {int(v) for v in (plan.get("unlocks_versions") or [])}
-            if version in unlocks and not plan.get("is_default"):
-                price_paise = int(plan.get("price_paise") or 0)
-                plans.append(
-                    {
-                        "id": str(plan["id"]),
-                        "code": plan.get("code"),
-                        "name": plan.get("name"),
-                        "price_paise": price_paise,
-                        "price_inr": round(price_paise / 100.0, 2),
-                    }
-                )
+    plans = _plans_for_locked_item(ctx, section, item, category_id)
     raise plan_required_exception(
         section=section,
         resource_id=resource_id,
@@ -456,9 +526,12 @@ def filter_nested_tests(ctx: AccessContext, tests: Sequence[Any], category_id: O
 
 
 def filter_chapter_items(ctx: AccessContext, items: Sequence[Any]) -> List[Any]:
-    kept = filter_accessible(ctx, "chapter_items", items)
+    marked = filter_accessible(ctx, "chapter_items", items)
     filtered: List[Any] = []
-    for item in kept:
+    for item in marked:
+        if getattr(item, "locked", False):
+            filtered.append(item)
+            continue
         chapter_id = _item_chapter_id(item)
         category_id = ctx.chapter_category.get(chapter_id or "")
         tests = filter_nested_tests(ctx, getattr(item, "tests", []) or [], category_id)

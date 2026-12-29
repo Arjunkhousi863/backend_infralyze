@@ -71,6 +71,14 @@ class PlanAccessUpdateRequest(BaseModel):
         return self
 
 
+class UnlockPlanResponse(BaseModel):
+    id: str
+    code: Optional[str] = None
+    name: Optional[str] = None
+    price_paise: int = 0
+    price_inr: float = 0
+
+
 class PlanAccessItemResponse(BaseModel):
     resource_id: str
     resource_type: PlanAccessResourceType

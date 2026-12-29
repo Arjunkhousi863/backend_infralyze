@@ -1,8 +1,10 @@
 import json
 from datetime import date, datetime
-from typing import Any, Optional, Union
+from typing import Any, List, Optional, Union
 
 from pydantic import BaseModel, Field, field_validator
+
+from app.schemas.plan_access import UnlockPlanResponse
 
 DescriptionInput = Union[str, dict, list]
 
@@ -122,6 +124,8 @@ class CircularResponse(BaseModel):
     uploader_name: Optional[str] = None
     created_at: datetime
     data_version: int
+    locked: bool = False
+    plans: List[UnlockPlanResponse] = Field(default_factory=list)
 
 
 class CircularDeleteResponse(BaseModel):

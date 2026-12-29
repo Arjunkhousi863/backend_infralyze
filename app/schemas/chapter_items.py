@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.schemas.plan_access import UnlockPlanResponse
+
 
 def _clean_required(value: str, label: str) -> str:
     cleaned = value.strip()
@@ -189,6 +191,8 @@ class ChapterItemResponse(BaseModel):
     added_by_name: Optional[str] = None
     created_at: datetime
     tests: List[ChapterItemTestResponse] = Field(default_factory=list)
+    locked: bool = False
+    plans: List[UnlockPlanResponse] = Field(default_factory=list)
 
 
 class ChapterItemDeleteResponse(BaseModel):

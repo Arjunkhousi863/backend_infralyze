@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
+from app.schemas.plan_access import UnlockPlanResponse
+
 LabType = Literal["private", "government"]
 
 
@@ -122,6 +124,8 @@ class LabResponse(BaseModel):
     uploaded_by: str
     created_at: datetime
     sort_order: int = 0
+    locked: bool = False
+    plans: List[UnlockPlanResponse] = Field(default_factory=list)
 
 
 class LabDeleteResponse(BaseModel):

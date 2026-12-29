@@ -146,7 +146,7 @@ def user_list_circulars(
     offset: int = Query(default=0, ge=0),
     user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
-    """List circulars. Bearer token optional."""
+    """List circulars. Locked rows stay visible with file URLs removed. Bearer token optional."""
     rows = CircularsService.list_all(
         category=category,
         issued_by=issued_by,
@@ -242,7 +242,7 @@ def user_list_chapter_items(
     offset: int = Query(default=0, ge=0),
     user: Optional[CurrentUser] = Depends(get_optional_current_user),
 ):
-    """List SOR chapter items (with nested tests). Bearer token optional."""
+    """List SOR chapter items. Locked rows stay visible with rates, descriptions, and tests removed. Bearer token optional."""
     rows = ChapterItemsService.list_all(
         chapter_id=str(chapter_id) if chapter_id else None,
         data_version=data_version,

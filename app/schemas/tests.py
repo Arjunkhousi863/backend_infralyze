@@ -3,6 +3,8 @@ from typing import List, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.schemas.plan_access import UnlockPlanResponse
+
 
 def _clean_required(value: str, label: str) -> str:
     cleaned = value.strip()
@@ -132,6 +134,8 @@ class TestResponse(BaseModel):
     created_at: datetime
     test_on: str
     data_version: int
+    locked: bool = False
+    plans: List[UnlockPlanResponse] = Field(default_factory=list)
 
 
 class TestDeleteResponse(BaseModel):
